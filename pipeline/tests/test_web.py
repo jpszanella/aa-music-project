@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from fastapi.testclient import TestClient
+
+from aa_drums.models import DrumPiece
+from aa_drums.web import create_app
+from tests.conftest import synthesize_drum_track
+
+
+def _make_full_mix_mp3_bytes(bars: int = 4, bpm: float = 120.0) -> bytes:
+    sr = 44_100
+    beat_sec = 60.0 / bpm
+    eighth_sec = beat_sec / 2.0
+    events: list[tuple[float, DrumPiece]] = []
+    for bar in range(bars):
+        b0 = bar * 4 * beat_sec
+        for e in range(8):
+            events.append((b0 + e * eighth_sec, DrumPiece.HIHAT_CLOSED))
+        events.extend(
+            [
+                (b0 + 0 * beat_sec, DrumPiece.KICK),
+                (b0 + 1 * beat_sec, DrumPiece.SNARE),
+                (b0 + 2 * beat_sec, DrumPiece.KICK),
+                (b0 + 3 * beat_sec, DrumPiece.SNARE),
+            ]
+        )
+
+    duration_sec = bars * 4 * beat_sec + 0.4
+    drums = synthesize_drum_track(events, duration_sec=duration_sec, sample_rate=sr)
+    t = np.arange(len(drums), dtype=np.float32) / sr
+    # Add harmonic bassline to simulate a full song mix
+    bass = 0.16 * np.sin(2.0 * np.pi * 110.0 * t)
+    mix = np.clip(drums + bass, -0.95, 0.95).astype(np.float32)
+
+    buf = io.BytesIO()
+    sf.write(buf, mix, sr, format="MP3")
+    return buf.getvalue()
+
+
+def test_web_end_to_end_mp3_upload_to_pdf_svg_and_stems(tmp_path: Path) -> None:
+    app = create_app(jobs_root=tmp_path / "jobs")
+    client = TestClient(app)
+
+    # 1. Homepage and health check
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "aa-drums" in home.text
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    # 2. Upload full-song MP3 (separation enabled)
+    mp3_bytes = _make_full_mix_mp3_bytes(bars=4, bpm=120.0)
+    resp = client.post(
+        "/api/transcribe",
+        files={"file": ("rock_song.mp3", mp3_bytes, "audio/mpeg")},
+        data={
+            "title": "Minha Musica Rock",
+            "skip_separation": "false",
+            "subdivision": "16",
+            "bpm_hint": "120",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["title"] == "Minha Musica Rock"
+    assert payload["separation_engine"] in ("hpss", "htdemucs")
+    assert payload["report"]["measure_count"] >= 4
+    assert payload["report"]["quantized_hit_count"] > 0
+
+    urls = payload["urls"]
+    # 3. Verify ready-to-use client artifacts (PDF, SVG, HTML, MIDI, MusicXML, audio stems)
+    pdf_res = client.get(urls["pdf"])
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"].startswith("application/pdf")
+    assert pdf_res.content.startswith(b"%PDF-")
+
+    svg_res = client.get(urls["svg"])
+    assert svg_res.status_code == 200
+    assert "image/svg+xml" in svg_res.headers["content-type"]
+    assert 'data-measure="1"' in svg_res.text
+
+    html_res = client.get(urls["html"])
+    assert html_res.status_code == 200
+    assert "Minha Musica Rock" in html_res.text
+
+    orig_res = client.get(urls["original_audio"])
+    assert orig_res.status_code == 200
+    assert len(orig_res.content) == len(mp3_bytes)
+
+    drums_res = client.get(urls["drums_audio"])
+    assert drums_res.status_code == 200
+    assert drums_res.content.startswith(b"RIFF")
+
+    drumless_res = client.get(urls["drumless_audio"])
+    assert drumless_res.status_code == 200
+    assert drumless_res.content.startswith(b"RIFF")
+
+
+def test_web_demo_endpoint_and_input_validation(tmp_path: Path) -> None:
+    app = create_app(jobs_root=tmp_path / "jobs")
+    client = TestClient(app)
+
+    demo_res = client.post("/api/demo")
+    assert demo_res.status_code == 200, demo_res.text
+    demo = demo_res.json()
+    assert demo["report"]["measure_count"] >= 8
+    assert client.get(demo["urls"]["pdf"]).content.startswith(b"%PDF-")
+
+    # Reject unsupported file format
+    bad_ext = client.post(
+        "/api/transcribe",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert bad_ext.status_code == 400
+
+    # Reject invalid job_id (path traversal guard)
+    bad_id = client.get("/api/jobs/../../etc/files/pdf")
+    assert bad_id.status_code in (400, 404)

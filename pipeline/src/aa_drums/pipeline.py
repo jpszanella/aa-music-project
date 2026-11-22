@@ -10,7 +10,8 @@ from aa_drums.beats import track_beats
 from aa_drums.engrave import write_midi, write_musicxml
 from aa_drums.models import TranscriptionArtifacts
 from aa_drums.quantize import quantize_hits
-from aa_drums.separate import separate_drums
+from aa_drums.render import write_sheet_html, write_sheet_pdf, write_sheet_svg
+from aa_drums.separate import SeparationBackend, separate_drums
 from aa_drums.transcribe import DrumTranscriber, SpectralDrumTranscriber
 
 
@@ -20,6 +21,7 @@ class PipelineConfig:
 
     sample_rate: int = DEFAULT_SAMPLE_RATE
     skip_separation: bool = False
+    separation_backend: SeparationBackend = "auto"
     save_stems: bool = True
     demucs_model: str = "htdemucs"
     device: str = "auto"
@@ -36,15 +38,15 @@ def run_pipeline(
     config: PipelineConfig | None = None,
     transcriber: DrumTranscriber | None = None,
 ) -> TranscriptionArtifacts:
-    """Run the full Phase 1 drum transcription pipeline on an audio file.
+    """Run the full drum transcription pipeline on an audio file.
 
     Steps:
-    1. Load input audio.
-    2. Separate drums + drumless stems via HTDemucs (unless `skip_separation=True`).
+    1. Load input audio (MP3, WAV, FLAC, OGG, etc.).
+    2. Separate drums + drumless stems via HTDemucs or HPSS (unless `skip_separation=True`).
     3. Track beats and downbeats to produce a drift-free `SyncMap`.
     4. Transcribe drum hits across all supported drumset pieces.
     5. Quantize hits relative to detected beats.
-    6. Engrave PAS-standard MusicXML, General MIDI, sync_map.json, and report.json.
+    6. Engrave client-ready PDF, SVG, printable HTML, MusicXML, General MIDI, sync_map, and report.
     """
     cfg = config or PipelineConfig()
     in_path = Path(audio_path)
@@ -56,6 +58,7 @@ def run_pipeline(
 
     drums_audio_path: Path | None = None
     drumless_audio_path: Path | None = None
+    separation_engine = "none"
 
     if cfg.skip_separation:
         drums_audio = audio
@@ -65,8 +68,10 @@ def run_pipeline(
             sample_rate=sr,
             model_name=cfg.demucs_model,
             device=cfg.device,
+            backend=cfg.separation_backend,
         )
         drums_audio = stems.drums
+        separation_engine = stems.engine
         if cfg.save_stems:
             drums_audio_path = save_audio(out_dir / "drums.wav", stems.drums, sample_rate=sr)
             drumless_audio_path = save_audio(
@@ -98,11 +103,15 @@ def run_pipeline(
 
     musicxml_path = write_musicxml(score, out_dir / "sheet.musicxml")
     midi_path = write_midi(score, out_dir / "drums.mid")
+    pdf_path = write_sheet_pdf(score, out_dir / "sheet.pdf")
+    svg_path = write_sheet_svg(score, out_dir / "sheet.svg")
+    html_path = write_sheet_html(score, out_dir / "sheet.html")
 
     piece_counts = Counter(hit.piece.value for hit in score.hits)
     report = {
         "title": title,
         "input_file": str(in_path),
+        "separation_engine": separation_engine,
         "bpm_avg": sync_map.bpm_avg,
         "time_signature": sync_map.time_signature,
         "duration_sec": sync_map.duration_sec,
@@ -121,8 +130,12 @@ def run_pipeline(
         sync_map_path=sync_map_path,
         musicxml_path=musicxml_path,
         midi_path=midi_path,
+        pdf_path=pdf_path,
+        svg_path=svg_path,
+        html_path=html_path,
         report_path=report_path,
         bpm_avg=sync_map.bpm_avg,
         measure_count=len(sync_map.measures),
         hit_count=len(score.hits),
+        separation_engine=separation_engine,
     )
