@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import webbrowser
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from rich.console import Console
@@ -11,7 +12,10 @@ from aa_drums.pipeline import PipelineConfig, run_pipeline
 
 app = typer.Typer(
     name="aa-drums",
-    help="Convert audio tracks into PAS-standard drum sheet music (MusicXML), MIDI, and sync maps.",
+    help=(
+        "Convert audio tracks into ready-to-use PAS drum sheet music "
+        "(PDF, SVG, HTML, MusicXML), MIDI, stems, and sync maps."
+    ),
     no_args_is_help=True,
 )
 console = Console()
@@ -31,9 +35,16 @@ def transcribe(
         bool,
         typer.Option(
             "--skip-separation",
-            help="Skip HTDemucs source separation (use when input is already isolated drums).",
+            help="Skip source separation (use when input is already isolated drums).",
         ),
     ] = False,
+    separation: Annotated[
+        Literal["auto", "htdemucs", "hpss"],
+        typer.Option(
+            "--separation",
+            help="Drum separation backend for full songs: auto, htdemucs, or hpss.",
+        ),
+    ] = "auto",
     no_stems: Annotated[
         bool,
         typer.Option("--no-stems", help="Do not save separated drums/drumless WAV stems."),
@@ -58,13 +69,14 @@ def transcribe(
         typer.Option("--title", help="Title shown on the generated drum sheet."),
     ] = None,
 ) -> None:
-    """Transcribe an audio file into drum sheet music (MusicXML + MIDI + sync_map.json)."""
+    """Transcribe an audio file into ready-to-read drum sheet music (PDF + SVG + HTML + MIDI)."""
     if subdivision not in (8, 16):
         console.print("[red]Error:[/red] --subdivision must be 8 or 16.")
         raise typer.Exit(code=2)
 
     config = PipelineConfig(
         skip_separation=skip_separation,
+        separation_backend=separation,
         save_stems=not no_stems,
         device=device,
         subdivisions_per_beat=subdivision // 4,
@@ -82,9 +94,13 @@ def transcribe(
     table = Table(title="Transcription Complete")
     table.add_column("Field", style="cyan")
     table.add_column("Value")
+    table.add_row("Separation", artifacts.separation_engine)
     table.add_row("BPM (avg)", f"{artifacts.bpm_avg:.2f}")
     table.add_row("Measures", str(artifacts.measure_count))
     table.add_row("Quantized hits", str(artifacts.hit_count))
+    table.add_row("Partitura PDF", str(artifacts.pdf_path))
+    table.add_row("Partitura SVG", str(artifacts.svg_path))
+    table.add_row("Partitura HTML", str(artifacts.html_path))
     table.add_row("MusicXML", str(artifacts.musicxml_path))
     table.add_row("MIDI", str(artifacts.midi_path))
     table.add_row("Sync map", str(artifacts.sync_map_path))
@@ -93,6 +109,32 @@ def transcribe(
     if artifacts.drumless_audio_path:
         table.add_row("Drumless stem", str(artifacts.drumless_audio_path))
     console.print(table)
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option("--host", help="Host interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", help="Port to listen on.")] = 8000,
+    jobs_dir: Annotated[
+        Path,
+        typer.Option("--jobs-dir", help="Directory where uploaded audio and rendered sheets live."),
+    ] = Path("output/web_jobs"),
+    open_browser: Annotated[
+        bool,
+        typer.Option("--open", help="Open the app automatically in the default browser."),
+    ] = False,
+) -> None:
+    """Start the complete end-user web app (upload MP3/audio -> rendered sheet + PDF + player)."""
+    import uvicorn
+
+    from aa_drums.web import create_app
+
+    web_app = create_app(jobs_root=jobs_dir)
+    url = f"http://{host}:{port}"
+    console.print(f"[bold green]aa-drums studio[/bold green] disponível em [cyan]{url}[/cyan]")
+    if open_browser:
+        webbrowser.open(url)
+    uvicorn.run(web_app, host=host, port=port, log_level="info")
 
 
 if __name__ == "__main__":

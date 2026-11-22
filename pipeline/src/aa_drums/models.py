@@ -204,7 +204,11 @@ class TranscriptionArtifacts(BaseModel):
     sync_map_path: Path
     musicxml_path: Path
     midi_path: Path
+    pdf_path: Path
+    svg_path: Path
+    html_path: Path
     report_path: Path
     bpm_avg: float
     measure_count: int
     hit_count: int
+    separation_engine: str = "none"
