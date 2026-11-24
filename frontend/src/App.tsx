@@ -14,7 +14,7 @@ export function App() {
         <Route
           path="*"
           element={
-            <div className="card state-card">
+            <div className="state-card">
               <h2>Página não encontrada</h2>
               <Link className="btn btn-outline" to="/">
                 Voltar à biblioteca

@@ -55,7 +55,7 @@ export function SongPage() {
 
   if (notFound) {
     return (
-      <div className="card state-card">
+      <div className="state-card">
         <h2>Transcrição não encontrada</h2>
         <p className="muted">Ela pode ter sido apagada.</p>
         <Link className="btn btn-outline" to="/">
@@ -67,7 +67,7 @@ export function SongPage() {
 
   if (!job) {
     return (
-      <div className="card state-card">
+      <div className="state-card">
         {error ? (
           <>
             <h2>Não foi possível carregar</h2>
@@ -88,7 +88,7 @@ export function SongPage() {
 
   if (job.status === "failed") {
     return (
-      <div className="card state-card">
+      <div className="state-card">
         <StatusChip status="failed" />
         <h2>Não foi possível transcrever</h2>
         <p className="error-text">{job.error ?? "Erro desconhecido."}</p>
@@ -111,7 +111,7 @@ export function SongPage() {
   const { report, urls } = job;
   if (!report || !urls) {
     return (
-      <div className="card state-card">
+      <div className="state-card">
         <p className="muted">Resultado indisponível para esta transcrição.</p>
       </div>
     );
@@ -121,11 +121,11 @@ export function SongPage() {
 
   return (
     <section>
-      <div className="result-header no-print">
+      <div className="song-head no-print">
         <div>
-          <h1 className="result-title">{job.title}</h1>
+          <h1 className="song-title">{job.title}</h1>
           <div className="meta-strip">
-            <span className="meta-pill">{report.bpm_avg} BPM</span>
+            <span className="meta-pill">{Math.round(report.bpm_avg)} BPM</span>
             <span className="meta-pill">Compasso {report.time_signature}</span>
             <span className="meta-pill">{report.measure_count} compassos</span>
             <span className="meta-pill">{report.quantized_hit_count} notas</span>
@@ -186,7 +186,7 @@ export function SongPage() {
                 onSelectMeasure={setActiveMeasure}
               />
             ) : (
-              <div className="card state-card">
+              <div className="state-card">
                 {sheetError ? (
                   <p className="error-text">{sheetError}</p>
                 ) : (
@@ -197,7 +197,7 @@ export function SongPage() {
           </div>
         </>
       ) : (
-        <div className="card state-card">
+        <div className="state-card">
           <h2>Modo prática</h2>
           <p className="muted">
             Player com loop A-B, metrônomo e controle de velocidade chegam na próxima fase.

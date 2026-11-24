@@ -97,24 +97,25 @@ export function NewSongPage() {
 
   return (
     <section>
-      <div className="page-header">
+      <header className="page-head">
         <div>
+          <span className="eyebrow">Upload</span>
           <h1>Nova transcrição</h1>
           <p>
             Envie um MP3 ou cole um link do YouTube. O app separa a bateria e gera a partitura em
             PDF, SVG e MusicXML.
           </p>
         </div>
-      </div>
+      </header>
 
-      <div className="card upload-card">
+      <div className="upload-panel">
         <form onSubmit={(event) => void handleSubmit(event)}>
-          <div className="source-tabs" role="tablist">
+          <div className="tabs" role="tablist">
             <button
               type="button"
               role="tab"
               aria-selected={source === "file"}
-              className={`source-tab${source === "file" ? " active" : ""}`}
+              className={`tab${source === "file" ? " active" : ""}`}
               onClick={() => {
                 setSource("file");
                 setError(null);
@@ -126,7 +127,7 @@ export function NewSongPage() {
               type="button"
               role="tab"
               aria-selected={source === "url"}
-              className={`source-tab${source === "url" ? " active" : ""}`}
+              className={`tab${source === "url" ? " active" : ""}`}
               onClick={() => {
                 setSource("url");
                 setError(null);
@@ -186,17 +187,17 @@ export function NewSongPage() {
                     <circle cx="18" cy="16" r="3" />
                   </svg>
                 </div>
-                <div className="dropzone-title">
-                  Arraste seu MP3 ou clique para escolher o áudio
-                </div>
-                <div className="dropzone-sub">
-                  Música completa ou faixa de bateria isolada (MP3, WAV, FLAC, OGG • até 100 MB)
-                </div>
-                {file && (
-                  <div className="file-pill">
-                    {file.name} ({(file.size / (1024 * 1024)).toFixed(2)} MB)
+                <div className="dropzone-text">
+                  <div className="dropzone-title">Arraste seu MP3 ou clique para escolher o áudio</div>
+                  <div className="dropzone-sub">
+                    Música completa ou faixa de bateria isolada (MP3, WAV, FLAC, OGG • até 100 MB)
                   </div>
-                )}
+                  {file && (
+                    <div className="file-pill">
+                      {file.name} ({(file.size / (1024 * 1024)).toFixed(2)} MB)
+                    </div>
+                  )}
+                </div>
               </div>
             </>
           ) : (

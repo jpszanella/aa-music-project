@@ -27,35 +27,42 @@ export function LibraryPage() {
 
   return (
     <section>
-      <div className="page-header">
+      <header className="page-head">
         <div>
-          <h1>Biblioteca</h1>
-          <p>Suas transcrições ficam salvas aqui para consulta e prática.</p>
+          <span className="eyebrow">Biblioteca</span>
+          <h1>Partituras de bateria</h1>
+          <p>
+            Transcrições salvas neste computador. Acompanhe o processamento e abra cada partitura
+            para consulta.
+          </p>
         </div>
         <Link className="btn btn-primary" to="/nova">
           Nova transcrição
         </Link>
-      </div>
+      </header>
 
-      {banner && <div className="error-banner show">{banner}</div>}
+      {banner && <div className="error-banner">{banner}</div>}
 
       {items === null && !error && <p className="muted">Carregando biblioteca...</p>}
 
       {items !== null && items.length === 0 && (
-        <div className="card state-card">
+        <div className="state-card empty-state">
           <h2>Nenhuma transcrição ainda</h2>
           <p className="muted">Envie uma música ou cole um link para gerar a primeira partitura.</p>
-          <Link className="btn btn-primary" to="/nova">
-            Começar
-          </Link>
+          <div className="actions-inline">
+            <Link className="btn btn-primary" to="/nova">
+              Começar
+            </Link>
+          </div>
         </div>
       )}
 
       {items !== null && items.length > 0 && (
-        <ul className="library-grid">
-          {items.map((item) => (
-            <LibraryCard
+        <ul className="library">
+          {items.map((item, idx) => (
+            <LibraryRow
               key={item.job_id}
+              index={idx + 1}
               item={item}
               onDelete={() => void handleDelete(item)}
             />
@@ -66,7 +73,15 @@ export function LibraryPage() {
   );
 }
 
-function LibraryCard({ item, onDelete }: { item: JobSummary; onDelete: () => void }) {
+function LibraryRow({
+  index,
+  item,
+  onDelete,
+}: {
+  index: number;
+  item: JobSummary;
+  onDelete: () => void;
+}) {
   const active = isActive(item.status);
   const pills: string[] = [];
   if (item.bpm_avg !== null) pills.push(`${Math.round(item.bpm_avg)} BPM`);
@@ -75,51 +90,41 @@ function LibraryCard({ item, onDelete }: { item: JobSummary; onDelete: () => voi
   if (engine) pills.push(engine);
 
   return (
-    <li className="card library-card">
-      <div className="library-card-head">
-        <Link to={`/musicas/${item.job_id}`} className="library-title">
+    <li className="library-row">
+      <span className="index">[{String(index).padStart(2, "0")}]</span>
+
+      <div className="row-main">
+        <Link to={`/musicas/${item.job_id}`} className="row-title">
           {item.title}
         </Link>
-        <StatusChip status={item.status} />
+        <div className="row-meta">
+          <StatusChip status={item.status} />
+          {pills.map((pill) => (
+            <span key={pill}>{pill}</span>
+          ))}
+          <span>{formatDateTime(item.created_at)}</span>
+        </div>
+
+        {active && (
+          <div className="row-progress">
+            <ProgressBar value={item.progress} />
+            <div className="progress-meta">
+              <span>{item.stage_label}</span>
+              <span>{item.progress}%</span>
+            </div>
+          </div>
+        )}
+
+        {item.status === "failed" && item.error && <p className="row-error">{item.error}</p>}
       </div>
 
-      {pills.length > 0 && (
-        <div className="meta-strip">
-          {pills.map((pill) => (
-            <span key={pill} className="meta-pill">
-              {pill}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {active && (
-        <div>
-          <ProgressBar value={item.progress} />
-          <div className="progress-meta">
-            <span>{item.stage_label}</span>
-            <span>{item.progress}%</span>
-          </div>
-        </div>
-      )}
-
-      {item.status === "failed" && item.error && <p className="card-error">{item.error}</p>}
-
-      <div className="library-card-foot">
-        <span className="muted small">{formatDateTime(item.created_at)}</span>
-        <div className="card-actions">
-          <Link className="btn btn-outline btn-sm" to={`/musicas/${item.job_id}`}>
-            {item.status === "done" ? "Abrir" : "Ver detalhes"}
-          </Link>
-          <button
-            className="btn btn-ghost btn-sm"
-            type="button"
-            disabled={active}
-            onClick={onDelete}
-          >
-            Apagar
-          </button>
-        </div>
+      <div className="row-actions">
+        <Link className="btn btn-outline btn-sm" to={`/musicas/${item.job_id}`}>
+          {item.status === "done" ? "Abrir" : "Detalhes"}
+        </Link>
+        <button className="btn btn-ghost btn-sm" type="button" disabled={active} onClick={onDelete}>
+          Apagar
+        </button>
       </div>
     </li>
   );

@@ -19,34 +19,34 @@ export function ProgressBar({ value }: { value: number }) {
 export function StageSteps({ stage }: { stage: string }) {
   const current = stepForStage(stage);
   return (
-    <div className="progress-steps">
+    <ol className="steps">
       {STEP_LABELS.map((label, idx) => {
-        const classes = ["step-chip"];
-        if (current !== null && idx < current) classes.push("done");
-        if (idx === current) classes.push("active");
+        let state = "";
+        if (current !== null && idx < current) state = " done";
+        if (idx === current) state = " active";
         return (
-          <span key={label} className={classes.join(" ")}>
-            {label}
-          </span>
+          <li key={label} className={`step${state}`}>
+            <span className="index">[{String(idx + 1).padStart(2, "0")}]</span>
+            <span>{label}</span>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
 
-/** Painel de acompanhamento exibido enquanto a música está na fila ou sendo processada. */
+/** Acompanhamento exibido enquanto a música está na fila ou sendo processada. */
 export function ProgressPanel({ job }: { job: JobSummary }) {
   return (
-    <div className="card state-card">
-      <div className="spinner" />
+    <section className="state-card progress-panel">
+      <span className="eyebrow">{job.stage_label}</span>
       <h2>{job.title}</h2>
-      <p className="muted">Separando bateria, detectando andamento e diagramando a partitura.</p>
       <ProgressBar value={job.progress} />
       <div className="progress-meta">
-        <span>{job.stage_label}</span>
+        <span>processando</span>
         <span>{job.progress}%</span>
       </div>
       <StageSteps stage={job.stage} />
-    </div>
+    </section>
   );
 }

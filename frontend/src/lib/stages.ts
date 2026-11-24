@@ -1,9 +1,9 @@
 /** Etapas da barra de progresso visual (4 passos), na ordem exibida ao usuário. */
 export const STEP_LABELS = [
-  "1. Áudio & Separação",
-  "2. Beat Tracking",
-  "3. Transcrição de Peças",
-  "4. Partitura PDF + SVG",
+  "Áudio & separação",
+  "Detecção de andamento",
+  "Transcrição de peças",
+  "Partitura PDF + SVG",
 ] as const;
 
 /** Mapeia o id de etapa do backend (ver PIPELINE_STAGES e _PREPARE_STAGES) para o passo visual. */
