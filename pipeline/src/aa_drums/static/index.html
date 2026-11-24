@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>aa-drums — Partituras de Bateria com IA</title>
+  <style>
+    :root {
+      --bg: #F8FAFC;
+      --surface: #FFFFFF;
+      --surface-soft: #F1F5F9;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --text: #0F172A;
+      --text-muted: #475569;
+      --text-subtle: #94A3B8;
+      --accent: #2563EB;
+      --accent-hover: #1D4ED8;
+      --accent-soft: #EFF6FF;
+      --dark: #0F172A;
+      --dark-hover: #1E293B;
+      --danger: #DC2626;
+      --radius: 14px;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+      --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--dark);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 800;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+    }
+
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10B981;
+    }
+
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 32px 20px 72px;
+    }
+
+    .hero {
+      text-align: center;
+      max-width: 680px;
+      margin: 8px auto 28px;
+    }
+
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(26px, 4vw, 36px);
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 15px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      padding: 24px;
+    }
+
+    .upload-card {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    .source-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      padding: 4px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      margin-bottom: 18px;
+    }
+
+    .source-tab {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .source-tab.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    .url-box {
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 24px 20px;
+      background: #FAFCFF;
+    }
+
+    .url-box label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+
+    .url-input {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      font-size: 14px;
+      background: var(--surface);
+      color: var(--text);
+      outline: none;
+    }
+
+    .url-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .url-hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .dropzone {
+      border: 2px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+      background: #FAFCFF;
+    }
+
+    .dropzone:hover,
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .dropzone-icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 12px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+    }
+
+    .dropzone-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .dropzone-sub {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .file-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--dark);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 20px;
+    }
+
+    @media (max-width: 640px) {
+      .form-grid { grid-template-columns: 1fr; }
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .field input,
+    .field select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .field input:focus,
+    .field select:focus {
+      border-color: var(--accent);
+    }
+
+    .actions-row {
+      margin-top: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.06s ease;
+    }
+
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-dark {
+      background: var(--dark);
+      color: #FFFFFF;
+    }
+    .btn-dark:hover:not(:disabled) { background: var(--dark-hover); }
+
+    .btn-outline {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .btn-outline:hover:not(:disabled) {
+      background: var(--surface-soft);
+    }
+
+    .btn-sm {
+      padding: 7px 12px;
+      font-size: 13px;
+      border-radius: 8px;
+    }
+
+    .error-banner {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #FEF2F2;
+      border: 1px solid #FECACA;
+      color: var(--danger);
+      font-size: 13px;
+      display: none;
+    }
+
+    .processing-card {
+      max-width: 580px;
+      margin: 24px auto;
+      text-align: center;
+      padding: 36px 24px;
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      margin: 0 auto 16px;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .progress-steps {
+      margin-top: 18px;
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .step-chip {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--text-muted);
+    }
+
+    .step-chip.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .step-chip.done {
+      background: var(--surface-soft);
+      color: var(--text);
+    }
+
+    .progress-track {
+      width: 100%;
+      max-width: 420px;
+      height: 8px;
+      margin: 22px auto 0;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.4s ease;
+    }
+
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      max-width: 420px;
+      margin: 8px auto 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Result workspace */
+    .result-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+
+    .result-title {
+      margin: 0 0 6px;
+      font-size: 24px;
+      letter-spacing: -0.02em;
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .meta-pill {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .export-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    /* Sticky synced audio player */
+    .player-bar {
+      position: sticky;
+      top: 63px;
+      z-index: 25;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow-sm);
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .player-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .play-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: none;
+      background: var(--dark);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .play-btn:hover { background: var(--accent); }
+
+    .scrubber-wrap {
+      flex: 1;
+      min-width: 180px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .scrubber-wrap input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .time-label {
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      color: var(--text-muted);
+      min-width: 82px;
+      text-align: right;
+    }
+
+    .measure-badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    .seg-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .pieces-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 18px;
+    }
+
+    .piece-chip {
+      font-size: 12px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .piece-chip strong {
+      color: var(--text);
+      margin-left: 4px;
+    }
+
+    /* Rendered sheet music paper container */
+    .sheet-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .sheet-paper {
+      width: 100%;
+      max-width: 860px;
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+
+    .sheet-paper svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .sheet-tip {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-subtle);
+      margin-top: 8px;
+    }
+
+    @media print {
+      body { background: #FFFFFF; }
+      .topbar,
+      .result-header,
+      .player-bar,
+      .pieces-strip,
+      .sheet-tip,
+      #uploadView,
+      #processingView {
+        display: none !important;
+      }
+      main {
+        max-width: none;
+        padding: 0;
+        margin: 0;
+      }
+      .sheet-paper {
+        max-width: none;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">AA</div>
+        <span>aa-drums</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="badge">Padrão PAS</span>
+        <span class="badge" id="engineBadge"><span class="badge-dot"></span>Verificando motor...</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- STEP 1: UPLOAD VIEW -->
+    <section id="uploadView">
+      <div class="hero">
+        <h1>Da música inteira à partitura pronta de bateria.</h1>
+        <p>Envie um MP3/áudio ou cole um link do YouTube. O app separa a bateria, detecta compassos sem drift e entrega a partitura completa em PDF, SVG e player sincronizado.</p>
+      </div>
+
+      <div class="card upload-card">
+        <form id="uploadForm">
+          <div class="source-tabs" id="sourceTabs">
+            <button type="button" class="source-tab active" data-tab="file">Enviar arquivo (MP3 / WAV)</button>
+            <button type="button" class="source-tab" data-tab="url">Colar link (YouTube / URL)</button>
+          </div>
+
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="audioInput" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff" hidden />
+            <div class="dropzone-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 18V5l12-2v13"></path>
+                <circle cx="6" cy="18" r="3"></circle>
+                <circle cx="18" cy="16" r="3"></circle>
+              </svg>
+            </div>
+            <div class="dropzone-title">Arraste seu MP3 ou clique para escolher o áudio</div>
+            <div class="dropzone-sub">Suporta música completa ou faixa de bateria isolada (MP3, WAV, FLAC, OGG • até 100 MB)</div>
+            <div id="selectedFilePill" class="file-pill hidden"></div>
+          </div>
+
+          <div class="url-box hidden" id="urlBox">
+            <label for="urlInput">Link do YouTube ou URL de áudio</label>
+            <input
+              type="url"
+              id="urlInput"
+              class="url-input"
+              placeholder="https://www.youtube.com/watch?v=..."
+              autocomplete="off"
+            />
+            <div class="url-hint">Suporta YouTube, YouTube Music, SoundCloud e links diretos de áudio (vídeos gravados de até 15 minutos). O título da música é preenchido automaticamente se deixado em branco.</div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="titleInput">Título da partitura</label>
+              <input type="text" id="titleInput" placeholder="Ex.: Back in Black (opcional)" />
+            </div>
+            <div class="field">
+              <label for="modeSelect">Tipo de entrada</label>
+              <select id="modeSelect">
+                <option value="full" selected>Música completa (separar bateria automaticamente)</option>
+                <option value="isolated">Bateria já isolada (pular separação)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="subdivisionSelect">Grade rítmica</label>
+              <select id="subdivisionSelect">
+                <option value="16" selected>Semicolcheias (1/16 — mais detalhada)</option>
+                <option value="8">Colcheias (1/8 — mais limpa)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="bpmInput">BPM aproximado (opcional)</label>
+              <input type="number" id="bpmInput" min="40" max="240" step="1" placeholder="Detecção automática" />
+            </div>
+          </div>
+
+          <div class="error-banner" id="errorBanner"></div>
+
+          <div class="actions-row">
+            <button type="button" class="btn btn-outline" id="demoBtn">Testar com Demo MP3</button>
+            <button type="submit" class="btn btn-primary" id="submitBtn">Gerar Partitura Completa</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- STEP 2: PROCESSING VIEW -->
+    <section id="processingView" class="card processing-card hidden">
+      <div class="spinner"></div>
+      <h2 style="margin:0 0 6px;font-size:20px;">Transcrevendo sua música...</h2>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-meta"><span id="progressLabel">Na fila</span><span id="progressPct">0%</span></div>
+      <div class="progress-steps">
+        <span class="step-chip">1. Áudio &amp; Separação</span>
+        <span class="step-chip">2. Beat Tracking</span>
+        <span class="step-chip">3. Transcrição de Peças</span>
+        <span class="step-chip">4. Partitura PDF + SVG</span>
+      </div>
+    </section>
+
+    <!-- STEP 3: FULL RENDERED SHEET & SYNCED PLAYER -->
+    <section id="resultView" class="hidden">
+      <div class="result-header">
+        <div>
+          <h1 class="result-title" id="resTitle">Partitura</h1>
+          <div class="meta-strip" id="metaStrip"></div>
+        </div>
+        <div class="export-bar">
+          <a class="btn btn-primary" id="downloadPdfBtn" href="#" download>Baixar Partitura (PDF)</a>
+          <button class="btn btn-outline btn-sm" id="printBtn" type="button">Imprimir</button>
+          <a class="btn btn-outline btn-sm" id="downloadSvgBtn" href="#" download>SVG</a>
+          <a class="btn btn-outline btn-sm" id="downloadMidiBtn" href="#" download>MIDI</a>
+          <a class="btn btn-outline btn-sm" id="downloadXmlBtn" href="#" download>MusicXML</a>
+          <button class="btn btn-dark btn-sm" id="newSongBtn" type="button">Nova música</button>
+        </div>
+      </div>
+
+      <div class="player-bar">
+        <div class="player-row">
+          <button class="play-btn" id="playBtn" type="button" title="Tocar / Pausar">
+            <svg id="playIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6,4 20,12 6,20"></polygon>
+            </svg>
+            <svg id="pauseIcon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16"></rect>
+              <rect x="14" y="4" width="4" height="16"></rect>
+            </svg>
+          </button>
+
+          <div class="scrubber-wrap">
+            <input type="range" id="scrubber" min="0" max="100" step="0.01" value="0" />
+            <span class="time-label" id="timeLabel">0:00 / 0:00</span>
+          </div>
+
+          <span class="measure-badge" id="measureBadge">Compasso 1</span>
+        </div>
+
+        <div class="player-row" style="justify-content:space-between;">
+          <div class="segmented" id="stemSwitcher">
+            <button class="seg-btn active" data-stem="original" type="button">Original</button>
+            <button class="seg-btn" data-stem="drums" type="button">Bateria isolada</button>
+            <button class="seg-btn" data-stem="drumless" type="button">Drumless</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="segmented" id="speedSwitcher">
+              <button class="seg-btn" data-speed="0.5" type="button">0.5x</button>
+              <button class="seg-btn" data-speed="0.75" type="button">0.75x</button>
+              <button class="seg-btn active" data-speed="1" type="button">1.0x</button>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" id="autoScrollCheck" checked />
+              Acompanhar compasso
+            </label>
+          </div>
+        </div>
+        <audio id="audioPlayer" preload="auto"></audio>
+      </div>
+
+      <div class="pieces-strip" id="piecesStrip"></div>
+
+      <div class="sheet-stage">
+        <div class="sheet-paper" id="sheetContainer"></div>
+      </div>
+      <div class="sheet-tip">Dica: clique em qualquer compasso da partitura para pular o áudio exatamente para aquele trecho.</div>
+    </section>
+  </main>
+
+  <script>
+    const PIECE_LABELS = {
+      kick: "Bumbo",
+      snare: "Caixa",
+      hihat_closed: "Chimbal",
+      hihat_open: "Chimbal aberto",
+      tom_high: "Tom 1",
+      tom_mid: "Tom 2",
+      tom_floor: "Surdo",
+      crash: "Crash",
+      ride: "Ride",
+    };
+
+    const ENGINE_LABELS = {
+      htdemucs: "Separação: HTDemucs (IA)",
+      hpss: "Separação: HPSS Percussiva",
+      none: "Bateria isolada",
+    };
+
+    let inputMode = "file";
+    let selectedFile = null;
+    let currentJob = null;
+    let currentStem = "original";
+    let activeMeasure = null;
+    let rafId = null;
+
+    const uploadView = document.getElementById("uploadView");
+    const processingView = document.getElementById("processingView");
+    const progressFill = document.getElementById("progressFill");
+    const progressLabel = document.getElementById("progressLabel");
+    const progressPct = document.getElementById("progressPct");
+    const resultView = document.getElementById("resultView");
+    const dropzone = document.getElementById("dropzone");
+    const urlBox = document.getElementById("urlBox");
+    const urlInput = document.getElementById("urlInput");
+    const audioInput = document.getElementById("audioInput");
+    const selectedFilePill = document.getElementById("selectedFilePill");
+    const titleInput = document.getElementById("titleInput");
+    const modeSelect = document.getElementById("modeSelect");
+    const subdivisionSelect = document.getElementById("subdivisionSelect");
+    const bpmInput = document.getElementById("bpmInput");
+    const errorBanner = document.getElementById("errorBanner");
+    const audioPlayer = document.getElementById("audioPlayer");
+    const scrubber = document.getElementById("scrubber");
+    const timeLabel = document.getElementById("timeLabel");
+    const measureBadge = document.getElementById("measureBadge");
+    const playIcon = document.getElementById("playIcon");
+    const pauseIcon = document.getElementById("pauseIcon");
+    const sheetContainer = document.getElementById("sheetContainer");
+    const autoScrollCheck = document.getElementById("autoScrollCheck");
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/api/health");
+        const data = await res.json();
+        const badge = document.getElementById("engineBadge");
+        badge.innerHTML = data.htdemucs_available
+          ? '<span class="badge-dot"></span>HTDemucs IA ativo'
+          : '<span class="badge-dot"></span>Motor local pronto (HPSS)';
+      } catch (_) {}
+    }
+    checkHealth();
+
+    function showError(msg) {
+      errorBanner.textContent = msg;
+      errorBanner.style.display = "block";
+    }
+
+    function clearError() {
+      errorBanner.textContent = "";
+      errorBanner.style.display = "none";
+    }
+
+    function formatTime(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return "0:00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function setFile(file) {
+      if (!file) return;
+      selectedFile = file;
+      clearError();
+      const mb = (file.size / (1024 * 1024)).toFixed(2);
+      selectedFilePill.textContent = `${file.name} (${mb} MB)`;
+      selectedFilePill.classList.remove("hidden");
+      if (!titleInput.value.trim()) {
+        titleInput.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+      }
+    }
+
+    dropzone.addEventListener("click", () => audioInput.click());
+    audioInput.addEventListener("change", (e) => setFile(e.target.files[0]));
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+    });
+
+    function switchView(name) {
+      uploadView.classList.toggle("hidden", name !== "upload");
+      processingView.classList.toggle("hidden", name !== "processing");
+      resultView.classList.toggle("hidden", name !== "result");
+    }
+
+    document.querySelectorAll("#sourceTabs .source-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        inputMode = tab.dataset.tab;
+        clearError();
+        document.querySelectorAll("#sourceTabs .source-tab").forEach((t) => {
+          t.classList.toggle("active", t.dataset.tab === inputMode);
+        });
+        dropzone.classList.toggle("hidden", inputMode !== "file");
+        urlBox.classList.toggle("hidden", inputMode !== "url");
+        if (inputMode === "url") urlInput.focus();
+      });
+    });
+
+    const STAGE_CHIP = { prepare: 0, load: 0, separate: 0, beats: 1, transcribe: 2, quantize: 2, engrave: 3 };
+
+    function renderProgress(job) {
+      progressFill.style.width = `${job.progress}%`;
+      progressPct.textContent = `${job.progress}%`;
+      progressLabel.textContent = job.stage_label;
+      const current = STAGE_CHIP[job.stage];
+      document.querySelectorAll("#processingView .step-chip").forEach((chip, idx) => {
+        chip.classList.toggle("done", current !== undefined && idx < current);
+        chip.classList.toggle("active", idx === current);
+      });
+    }
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function pollJob(jobId) {
+      for (;;) {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        const job = await res.json();
+        if (!res.ok) throw new Error(job.detail || "Não foi possível acompanhar a transcrição.");
+        if (job.status === "done") return job;
+        if (job.status === "failed") throw new Error(job.error || "Falha ao transcrever a música.");
+        renderProgress(job);
+        await sleep(1000);
+      }
+    }
+
+    async function submitJob(send) {
+      clearError();
+      switchView("processing");
+      renderProgress({ progress: 0, stage: "queued", stage_label: "Enviando..." });
+      try {
+        const res = await send();
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Falha ao enviar a música.");
+        const job = data.status === "done" ? data : await pollJob(data.job_id);
+        await loadJobResult(job);
+      } catch (err) {
+        switchView("upload");
+        showError(err.message);
+      }
+    }
+
+    document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+
+      if (inputMode === "url") {
+        const rawUrl = urlInput.value.trim();
+        if (!rawUrl) {
+          showError("Cole uma URL válida (ex.: link do YouTube).");
+          return;
+        }
+        await submitJob(() =>
+          fetch("/api/jobs/url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: rawUrl,
+              title: titleInput.value.trim() || null,
+              skip_separation: modeSelect.value === "isolated",
+              subdivision: Number(subdivisionSelect.value),
+              bpm_hint: bpmInput.value.trim() ? Number(bpmInput.value.trim()) : null,
+            }),
+          })
+        );
+        return;
+      }
+
+      if (!selectedFile) {
+        showError("Escolha um arquivo MP3, WAV, FLAC ou OGG (ou mude para a aba Colar link).");
+        return;
+      }
+
+      const form = new FormData();
+      form.append("file", selectedFile);
+      if (titleInput.value.trim()) form.append("title", titleInput.value.trim());
+      form.append("skip_separation", modeSelect.value === "isolated" ? "true" : "false");
+      form.append("subdivision", subdivisionSelect.value);
+      if (bpmInput.value.trim()) form.append("bpm_hint", bpmInput.value.trim());
+
+      await submitJob(() => fetch("/api/jobs", { method: "POST", body: form }));
+    });
+
+    document.getElementById("demoBtn").addEventListener("click", () =>
+      submitJob(() => fetch("/api/jobs/demo", { method: "POST" }))
+    );
+
+    async function loadJobResult(job) {
+      currentJob = job;
+      activeMeasure = null;
+
+      document.getElementById("resTitle").textContent = job.title;
+      const r = job.report;
+      const metaStrip = document.getElementById("metaStrip");
+      metaStrip.innerHTML = [
+        `${r.bpm_avg} BPM`,
+        `Compasso ${r.time_signature}`,
+        `${r.measure_count} compassos`,
+        `${r.quantized_hit_count} notas`,
+        ENGINE_LABELS[job.separation_engine] || job.separation_engine,
+      ]
+        .map((txt) => `<span class="meta-pill">${txt}</span>`)
+        .join("");
+
+      document.getElementById("downloadPdfBtn").href = job.urls.pdf;
+      document.getElementById("downloadSvgBtn").href = job.urls.svg_download;
+      document.getElementById("downloadMidiBtn").href = job.urls.midi;
+      document.getElementById("downloadXmlBtn").href = job.urls.musicxml;
+
+      // Piece counts breakdown
+      const piecesStrip = document.getElementById("piecesStrip");
+      const counts = r.piece_counts || {};
+      piecesStrip.innerHTML = Object.entries(counts)
+        .map(
+          ([k, v]) =>
+            `<span class="piece-chip">${PIECE_LABELS[k] || k}<strong>${v}</strong></span>`
+        )
+        .join("");
+
+      // Fetch and inject interactive vector SVG directly
+      const svgRes = await fetch(job.urls.svg);
+      const svgMarkup = await svgRes.text();
+      sheetContainer.innerHTML = svgMarkup;
+
+      // Wire click-to-seek on every rendered measure
+      sheetContainer.querySelectorAll(".measure-group").forEach((groupEl) => {
+        groupEl.addEventListener("click", () => {
+          const mNum = Number(groupEl.dataset.measure);
+          const m = (job.sync_map.measures || []).find((item) => item.number === mNum);
+          if (m) {
+            audioPlayer.currentTime = m.start_sec;
+            highlightMeasure(mNum, false);
+            if (audioPlayer.paused) {
+              audioPlayer.play().catch(() => {});
+            }
+          }
+        });
+      });
+
+      // Configure stem buttons
+      const stemBtns = document.querySelectorAll("#stemSwitcher .seg-btn");
+      stemBtns.forEach((btn) => {
+        const stem = btn.dataset.stem;
+        const available =
+          (stem === "original" && Boolean(job.urls.original_audio)) ||
+          (stem === "drums" && Boolean(job.urls.drums_audio)) ||
+          (stem === "drumless" && Boolean(job.urls.drumless_audio));
+        btn.disabled = !available;
+        btn.classList.toggle("active", stem === "original");
+      });
+
+      currentStem = "original";
+      audioPlayer.src = job.urls.original_audio || job.urls.drums_audio || "";
+      audioPlayer.playbackRate = 1.0;
+      document.querySelectorAll("#speedSwitcher .seg-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.speed === "1");
+      });
+      measureBadge.textContent = `Compasso 1 / ${r.measure_count}`;
+      highlightMeasure(1, false);
+      switchView("result");
+    }
+
+    function highlightMeasure(mNum, allowScroll) {
+      if (activeMeasure === mNum) return;
+      if (activeMeasure !== null) {
+        const prev = sheetContainer.querySelector(`.measure-group[data-measure="${activeMeasure}"]`);
+        if (prev) prev.classList.remove("active");
+      }
+      activeMeasure = mNum;
+      const cur = sheetContainer.querySelector(`.measure-group[data-measure="${mNum}"]`);
+      if (cur) {
+        cur.classList.add("active");
+        if (allowScroll && autoScrollCheck.checked) {
+          cur.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }
+      const total = currentJob ? currentJob.report.measure_count : 1;
+      measureBadge.textContent = `Compasso ${mNum} / ${total}`;
+    }
+
+    function findMeasureAtTime(t) {
+      if (!currentJob || !currentJob.sync_map || !currentJob.sync_map.measures.length) return 1;
+      const measures = currentJob.sync_map.measures;
+      for (let i = 0; i < measures.length; i++) {
+        if (t < measures[i].end_sec) return measures[i].number;
+      }
+      return measures[measures.length - 1].number;
+    }
+
+    function syncLoop() {
+      if (!audioPlayer.paused && currentJob) {
+        const t = audioPlayer.currentTime;
+        const dur = audioPlayer.duration || currentJob.sync_map.duration_sec || 1;
+        scrubber.max = dur;
+        scrubber.value = t;
+        timeLabel.textContent = `${formatTime(t)} / ${formatTime(dur)}`;
+        highlightMeasure(findMeasureAtTime(t), true);
+        rafId = requestAnimationFrame(syncLoop);
+      }
+    }
+
+    document.getElementById("playBtn").addEventListener("click", () => {
+      if (audioPlayer.paused) {
+        audioPlayer.play().catch(() => {});
+      } else {
+        audioPlayer.pause();
+      }
+    });
+
+    audioPlayer.addEventListener("play", () => {
+      playIcon.classList.add("hidden");
+      pauseIcon.classList.remove("hidden");
+      rafId = requestAnimationFrame(syncLoop);
+    });
+
+    audioPlayer.addEventListener("pause", () => {
+      playIcon.classList.remove("hidden");
+      pauseIcon.classList.add("hidden");
+      if (rafId) cancelAnimationFrame(rafId);
+    });
+
+    audioPlayer.addEventListener("loadedmetadata", () => {
+      const dur = audioPlayer.duration || 0;
+      scrubber.max = dur;
+      timeLabel.textContent = `${formatTime(audioPlayer.currentTime)} / ${formatTime(dur)}`;
+    });
+
+    scrubber.addEventListener("input", () => {
+      const t = Number(scrubber.value);
+      audioPlayer.currentTime = t;
+      timeLabel.textContent = `${formatTime(t)} / ${formatTime(audioPlayer.duration || 0)}`;
+      highlightMeasure(findMeasureAtTime(t), false);
+    });
+
+    document.querySelectorAll("#stemSwitcher .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!currentJob || btn.disabled) return;
+        const stem = btn.dataset.stem;
+        if (stem === currentStem) return;
+        const urlMap = {
+          original: currentJob.urls.original_audio,
+          drums: currentJob.urls.drums_audio,
+          drumless: currentJob.urls.drumless_audio,
+        };
+        const nextUrl = urlMap[stem];
+        if (!nextUrl) return;
+
+        const wasPlaying = !audioPlayer.paused;
+        const prevTime = audioPlayer.currentTime;
+        const prevRate = audioPlayer.playbackRate;
+
+        currentStem = stem;
+        document.querySelectorAll("#stemSwitcher .seg-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.stem === stem);
+        });
+
+        audioPlayer.src = nextUrl;
+        audioPlayer.addEventListener(
+          "loadedmetadata",
+          () => {
+            audioPlayer.currentTime = Math.min(prevTime, audioPlayer.duration || prevTime);
+            audioPlayer.playbackRate = prevRate;
+            if (wasPlaying) audioPlayer.play().catch(() => {});
+          },
+          { once: true }
+        );
+      });
+    });
+
+    document.querySelectorAll("#speedSwitcher .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rate = Number(btn.dataset.speed);
+        audioPlayer.playbackRate = rate;
+        document.querySelectorAll("#speedSwitcher .seg-btn").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+      });
+    });
+
+    document.getElementById("printBtn").addEventListener("click", () => window.print());
+
+    document.getElementById("newSongBtn").addEventListener("click", () => {
+      audioPlayer.pause();
+      audioPlayer.src = "";
+      switchView("upload");
+    });
+  </script>
+</body>
+</html>

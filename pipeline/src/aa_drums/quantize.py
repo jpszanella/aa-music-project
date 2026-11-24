@@ -76,6 +76,15 @@ def quantize_hits(
         ):
             best_by_key[key] = candidate
 
+    # Physical drumkit cleanup: when a Crash and Hi-Hat collide on the exact same slot,
+    # keep the Crash (the hi-hat detection is typically crash-attack overlap).
+    crash_slots = {
+        (m, s) for (m, s, piece) in best_by_key if piece == DrumPiece.CRASH
+    }
+    for m, s in crash_slots:
+        best_by_key.pop((m, s, DrumPiece.HIHAT_CLOSED), None)
+        best_by_key.pop((m, s, DrumPiece.HIHAT_OPEN), None)
+
     quantized_hits = sorted(
         best_by_key.values(),
         key=lambda h: (h.measure, h.slot, h.piece.value),

@@ -8,20 +8,281 @@ from aa_drums.audio import DEFAULT_SAMPLE_RATE, to_mono
 from aa_drums.models import MeasureSync, SyncMap
 
 
+def _band_envelope(
+    mono: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+    low_hz: float,
+    high_hz: float | None = None,
+) -> np.ndarray:
+    """Compute a band-limited positive spectral-flux onset envelope."""
+    n_fft = 2048
+    stft_mag = np.abs(librosa.stft(mono, n_fft=n_fft, hop_length=hop_length))
+    freqs = librosa.fft_frequencies(sr=sample_rate, n_fft=n_fft)
+    mask = freqs >= low_hz
+    if high_hz is not None:
+        mask &= freqs <= high_hz
+    if not np.any(mask):
+        return np.zeros(stft_mag.shape[1], dtype=np.float32)
+
+    band_log = np.log1p(50.0 * stft_mag[mask, :])
+    diff = np.maximum(0.0, np.diff(band_log, axis=1, prepend=band_log[:, :1]))
+    env = np.mean(diff, axis=0).astype(np.float32)
+    p99 = float(np.percentile(env, 99.0)) if env.size else 0.0
+    if p99 > 1e-6:
+        env = np.clip(env / p99, 0.0, 2.0)
+    return env
+
+
+def _sample_env_at_times(
+    env: np.ndarray,
+    times: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+    win_frames: int = 2,
+) -> np.ndarray:
+    """Return local peak envelope values around each timestamp."""
+    if len(times) == 0 or len(env) == 0:
+        return np.array([], dtype=np.float64)
+    frames = librosa.time_to_frames(times, sr=sample_rate, hop_length=hop_length)
+    n = len(env)
+    vals = np.empty(len(frames), dtype=np.float64)
+    for i, f in enumerate(frames):
+        lo = max(0, int(f) - win_frames)
+        hi = min(n, int(f) + win_frames + 1)
+        vals[i] = float(np.max(env[lo:hi])) if hi > lo else 0.0
+    return vals
+
+
+def _score_beat_candidate(
+    beat_times: np.ndarray,
+    bpm: float,
+    beat_env: np.ndarray,
+    kick_env: np.ndarray,
+    snare_env: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+) -> float:
+    """Score a candidate beat grid by transient alignment & kick/snare backbeat structure."""
+    if len(beat_times) < 4 or bpm < 58.0 or bpm > 205.0:
+        return -1e9
+
+    mean_beat_env = float(np.mean(beat_env)) + 1e-6
+    on_beat_vals = _sample_env_at_times(beat_env, beat_times, sample_rate, hop_length, win_frames=2)
+    alignment_ratio = float(np.mean(on_beat_vals)) / mean_beat_env
+
+    # Compare on-beat vs half-beat snare energy to separate true tempo from half-time
+    half_times = 0.5 * (beat_times[:-1] + beat_times[1:])
+    snare_on = _sample_env_at_times(snare_env, beat_times, sample_rate, hop_length, win_frames=2)
+    snare_half = _sample_env_at_times(snare_env, half_times, sample_rate, hop_length, win_frames=2)
+    kick_on = _sample_env_at_times(kick_env, beat_times, sample_rate, hop_length, win_frames=2)
+
+    snare_on_mean = float(np.mean(snare_on)) + 1e-6
+    snare_half_mean = float(np.mean(snare_half)) + 1e-6 if len(snare_half) else 1e-6
+    # Quarter-note tempo puts snare ON beats (2 & 4); half-time puts snare on half-beats
+    backbeat_on_ratio = snare_on_mean / (snare_on_mean + snare_half_mean)
+
+    # Check even-vs-odd alternation (Kick on 1&3 vs Snare on 2&4)
+    even_k = float(np.mean(kick_on[0::2]))
+    odd_k = float(np.mean(kick_on[1::2]))
+    even_s = float(np.mean(snare_on[0::2]))
+    odd_s = float(np.mean(snare_on[1::2]))
+
+    # Either (even=kick, odd=snare) or (odd=kick, even=snare) indicates clean quarter-note groove
+    alt_a = (even_k - odd_k) + (odd_s - even_s)
+    alt_b = (odd_k - even_k) + (even_s - odd_s)
+    alternation_score = max(0.0, max(alt_a, alt_b))
+
+    # Broad, gentle drummer tempo preference (flat across ~80-172 BPM, softly tapering at extremes)
+    if 78.0 <= bpm <= 172.0:
+        tempo_prior = 1.0
+    elif bpm < 78.0:
+        tempo_prior = max(0.65, 1.0 - (78.0 - bpm) / 80.0)
+    else:
+        tempo_prior = max(0.65, 1.0 - (bpm - 172.0) / 80.0)
+
+    return (
+        1.20 * alignment_ratio
+        + 1.65 * backbeat_on_ratio
+        + 1.35 * alternation_score
+        + 0.45 * tempo_prior
+    )
+
+
+def _select_best_beats(
+    beat_env: np.ndarray,
+    kick_env: np.ndarray,
+    snare_env: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+    bpm_hint: float | None,
+) -> tuple[float, np.ndarray]:
+    """Select the most musically accurate tempo & beat sequence across harmonic candidates."""
+    if bpm_hint is not None and bpm_hint > 0.0:
+        tempo, beat_frames = librosa.beat.beat_track(
+            onset_envelope=beat_env,
+            sr=sample_rate,
+            hop_length=hop_length,
+            start_bpm=float(bpm_hint),
+            tightness=110.0,
+            trim=False,
+        )
+        tempo_val = float(np.atleast_1d(tempo)[0])
+        if tempo_val <= 0.0 or not np.isfinite(tempo_val):
+            tempo_val = float(bpm_hint)
+        # Guard against octave flip even when bpm_hint is provided
+        if tempo_val < bpm_hint * 0.65:
+            tempo_val *= 2.0
+            _, beat_frames = librosa.beat.beat_track(
+                onset_envelope=beat_env,
+                sr=sample_rate,
+                hop_length=hop_length,
+                bpm=tempo_val,
+                tightness=110.0,
+                trim=False,
+            )
+        elif tempo_val > bpm_hint * 1.45:
+            tempo_val *= 0.5
+            _, beat_frames = librosa.beat.beat_track(
+                onset_envelope=beat_env,
+                sr=sample_rate,
+                hop_length=hop_length,
+                bpm=tempo_val,
+                tightness=110.0,
+                trim=False,
+            )
+        beat_times = librosa.frames_to_time(beat_frames, sr=sample_rate, hop_length=hop_length)
+        return tempo_val, beat_times
+
+    # Unconstrained discovery: get base tempo and test metrically related candidates
+    # (solves classic 2/3-time and half/double-time errors like 105 BPM vs 158 BPM)
+    base_tempo_arr = librosa.feature.tempo(
+        onset_envelope=beat_env,
+        sr=sample_rate,
+        hop_length=hop_length,
+        start_bpm=120.0,
+        std_bpm=1.5,
+    )
+    base_tempo = float(np.atleast_1d(base_tempo_arr)[0])
+    if base_tempo <= 0.0 or not np.isfinite(base_tempo):
+        base_tempo = 120.0
+
+    # Also inspect raw tempogram autocorrelation peak without the 120-BPM prior bias
+    tgram = librosa.feature.tempogram(
+        onset_envelope=beat_env, sr=sample_rate, hop_length=hop_length
+    )
+    ac_mean = np.mean(tgram, axis=1)
+    tempi = librosa.tempo_frequencies(len(ac_mean), sr=sample_rate, hop_length=hop_length)
+    valid = np.isfinite(tempi) & (tempi >= 64.0) & (tempi <= 192.0)
+    raw_candidates: list[float] = [base_tempo]
+    if np.any(valid):
+        valid_idx = np.where(valid)[0]
+        top_local = valid_idx[np.argsort(ac_mean[valid_idx])[-3:]]
+        raw_candidates.extend(float(tempi[i]) for i in top_local)
+
+    # Expand with harmonic multiples (0.5x, 2/3x, 1.5x, 2x) and deduplicate within 2.5%
+    expanded: list[float] = []
+    for t in raw_candidates:
+        for mult in (0.5, 2.0 / 3.0, 1.0, 1.5, 2.0):
+            cand = t * mult
+            if 62.0 <= cand <= 196.0:
+                if not any(abs(cand - prev) / prev < 0.025 for prev in expanded):
+                    expanded.append(cand)
+
+    best_score = -1e9
+    best_tempo = base_tempo
+    best_beats = np.array([], dtype=np.float64)
+
+    for cand_bpm in expanded:
+        _, frames = librosa.beat.beat_track(
+            onset_envelope=beat_env,
+            sr=sample_rate,
+            hop_length=hop_length,
+            bpm=cand_bpm,
+            tightness=110.0,
+            trim=False,
+        )
+        times = librosa.frames_to_time(frames, sr=sample_rate, hop_length=hop_length)
+        if len(times) < 2:
+            continue
+        diffs = np.diff(times)
+        med = float(np.median(diffs))
+        actual_bpm = 60.0 / med if med > 1e-4 else cand_bpm
+        score = _score_beat_candidate(
+            beat_times=times,
+            bpm=actual_bpm,
+            beat_env=beat_env,
+            kick_env=kick_env,
+            snare_env=snare_env,
+            sample_rate=sample_rate,
+            hop_length=hop_length,
+        )
+        if score > best_score:
+            best_score = score
+            best_tempo = actual_bpm
+            best_beats = times
+
+    if len(best_beats) < 2:
+        tempo, frames = librosa.beat.beat_track(
+            onset_envelope=beat_env,
+            sr=sample_rate,
+            hop_length=hop_length,
+            start_bpm=120.0,
+            trim=False,
+        )
+        best_tempo = float(np.atleast_1d(tempo)[0]) or 120.0
+        best_beats = librosa.frames_to_time(frames, sr=sample_rate, hop_length=hop_length)
+
+    return best_tempo, best_beats
+
+
 def _estimate_downbeat_offset(
     mono: np.ndarray,
     sample_rate: int,
     beat_times: np.ndarray,
     beats_per_measure: int,
+    kick_env: np.ndarray | None = None,
+    snare_env: np.ndarray | None = None,
+    high_env: np.ndarray | None = None,
+    hop_length: int = 512,
 ) -> int:
     """Estimate which beat index (0..beats_per_measure-1) corresponds to measure downbeats.
 
-    Uses low-frequency (kick/bass) energy around each beat position, favoring beat positions
-    with stronger downbeat accents.
+    In 4/4 grooves, scores each phase by placing Kick on beats 1 & 3, Snare backbeat on
+    beats 2 & 4, and Crash/accent energy on beat 1.
     """
     if len(beat_times) < beats_per_measure:
         return 0
 
+    if kick_env is not None and snare_env is not None and beats_per_measure == 4:
+        k_vals = _sample_env_at_times(kick_env, beat_times, sample_rate, hop_length, win_frames=2)
+        s_vals = _sample_env_at_times(snare_env, beat_times, sample_rate, hop_length, win_frames=2)
+        h_vals = (
+            _sample_env_at_times(high_env, beat_times, sample_rate, hop_length, win_frames=2)
+            if high_env is not None
+            else np.zeros_like(k_vals)
+        )
+
+        k_phase = np.array([float(np.mean(k_vals[p::4])) for p in range(4)])
+        s_phase = np.array([float(np.mean(s_vals[p::4])) for p in range(4)])
+        h_phase = np.array([float(np.mean(h_vals[p::4])) for p in range(4)])
+
+        phase_scores = np.zeros(4, dtype=np.float64)
+        for p in range(4):
+            phase_scores[p] = (
+                1.05 * k_phase[p]
+                + 0.85 * k_phase[(p + 2) % 4]
+                + 1.15 * s_phase[(p + 1) % 4]
+                + 1.15 * s_phase[(p + 3) % 4]
+                + 0.25 * h_phase[p]
+            )
+        best_p = int(np.argmax(phase_scores))
+        # Preserve phase 0 on near-ties so already-aligned tracks stay locked at bar 1
+        if phase_scores[0] >= 0.94 * phase_scores[best_p]:
+            return 0
+        return best_p
+
+    # Fallback for non-4/4 meters: low-frequency accent energy
     nyq = sample_rate * 0.5
     low_sos = butter(4, min(150.0 / nyq, 0.95), btype="lowpass", output="sos")
     low_audio = sosfiltfilt(low_sos, mono) if len(mono) > 32 else mono
@@ -41,13 +302,49 @@ def _estimate_downbeat_offset(
             counts[phase] += 1.0
 
     avg_scores = np.divide(scores, np.maximum(counts, 1.0))
-    # Slight tie-break preference for phase 0 when energies are practically identical
     if np.max(avg_scores) <= 0.0:
         return 0
     best_phase = int(np.argmax(avg_scores))
     if avg_scores[0] >= 0.92 * avg_scores[best_phase]:
         return 0
     return best_phase
+
+
+def _snap_beats_to_onsets(
+    beat_times: np.ndarray,
+    onset_env: np.ndarray,
+    sample_rate: int,
+    hop_length: int,
+    max_shift_sec: float = 0.030,
+) -> np.ndarray:
+    """Remove small systematic phase lag between tracked beats and actual percussive attacks."""
+    if len(beat_times) < 4 or len(onset_env) == 0:
+        return beat_times
+
+    max_frames = max(1, int(round(max_shift_sec * sample_rate / hop_length)))
+    beat_frames = librosa.time_to_frames(beat_times, sr=sample_rate, hop_length=hop_length)
+    offsets: list[float] = []
+    n = len(onset_env)
+    frame_sec = hop_length / sample_rate
+
+    for bf in beat_frames:
+        lo = max(0, int(bf) - max_frames)
+        hi = min(n, int(bf) + max_frames + 1)
+        if hi <= lo:
+            continue
+        seg = onset_env[lo:hi]
+        if float(np.max(seg)) <= 0.15:
+            continue
+        peak_rel = int(np.argmax(seg)) - (int(bf) - lo)
+        offsets.append(peak_rel * frame_sec)
+
+    if len(offsets) < 4:
+        return beat_times
+
+    median_shift = float(np.median(offsets))
+    if abs(median_shift) <= max_shift_sec:
+        return np.maximum(0.0, beat_times + median_shift)
+    return beat_times
 
 
 def _extend_beats(
@@ -86,30 +383,32 @@ def track_beats(
         raise ValueError("Audio is empty")
 
     hop_length = 512
-    onset_env = librosa.onset.onset_strength(y=mono, sr=sample_rate, hop_length=hop_length)
+    full_env = librosa.onset.onset_strength(y=mono, sr=sample_rate, hop_length=hop_length)
+    p99 = float(np.percentile(full_env, 99.0)) if full_env.size else 0.0
+    norm_full = np.clip(full_env / p99, 0.0, 2.0) if p99 > 1e-6 else full_env
 
-    start_bpm = float(bpm_hint) if bpm_hint is not None else 120.0
-    tempo, beat_frames = librosa.beat.beat_track(
-        onset_envelope=onset_env,
-        sr=sample_rate,
+    kick_env = _band_envelope(mono, sample_rate, hop_length, low_hz=35.0, high_hz=125.0)
+    snare_body = _band_envelope(mono, sample_rate, hop_length, low_hz=160.0, high_hz=340.0)
+    snare_wire = _band_envelope(mono, sample_rate, hop_length, low_hz=1800.0, high_hz=6500.0)
+    snare_env = 0.45 * snare_body + 0.55 * snare_wire
+    high_env = _band_envelope(mono, sample_rate, hop_length, low_hz=5500.0, high_hz=16000.0)
+
+    beat_env = (0.45 * norm_full + 0.30 * kick_env + 0.25 * snare_env).astype(np.float32)
+
+    tempo_val, beat_times = _select_best_beats(
+        beat_env=beat_env,
+        kick_env=kick_env,
+        snare_env=snare_env,
+        sample_rate=sample_rate,
         hop_length=hop_length,
-        start_bpm=start_bpm,
-        tightness=100.0,
-        trim=False,
+        bpm_hint=bpm_hint,
     )
-
-    tempo_val = float(np.atleast_1d(tempo)[0])
-    if tempo_val <= 0.0 or not np.isfinite(tempo_val):
-        tempo_val = start_bpm
-
-    # Guard against half-time/double-time octave flips when user provides a bpm_hint
-    if bpm_hint is not None and bpm_hint > 0.0:
-        if tempo_val < bpm_hint * 0.65:
-            tempo_val *= 2.0
-        elif tempo_val > bpm_hint * 1.45:
-            tempo_val *= 0.5
-
-    beat_times = librosa.frames_to_time(beat_frames, sr=sample_rate, hop_length=hop_length)
+    beat_times = _snap_beats_to_onsets(
+        beat_times=beat_times,
+        onset_env=beat_env,
+        sample_rate=sample_rate,
+        hop_length=hop_length,
+    )
 
     if len(beat_times) >= 2:
         diffs = np.diff(beat_times)
@@ -128,6 +427,10 @@ def track_beats(
         sample_rate=sample_rate,
         beat_times=beat_times,
         beats_per_measure=beats_per_measure,
+        kick_env=kick_env,
+        snare_env=snare_env,
+        high_env=high_env,
+        hop_length=hop_length,
     )
 
     # Align beat sequence so index 0 is a downbeat
