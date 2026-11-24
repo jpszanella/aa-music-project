@@ -1,17 +1,17 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import {
-  createDemoJob,
-  createUploadJob,
-  createUrlJob,
-  errorText,
-} from "../api/client";
+import { createDemoJob, createUploadJob, createUrlJob, errorText } from "../api/client";
 import type { JobDetail, Subdivision } from "../api/types";
 
 type SourceTab = "file" | "url";
 type InputMode = "full" | "isolated";
 
 const ACCEPT = ".mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff";
+
+const MODE_LABEL: Record<InputMode, string> = {
+  full: "Música completa",
+  isolated: "Bateria isolada",
+};
 
 export function NewSongPage() {
   const navigate = useNavigate();
@@ -49,9 +49,7 @@ export function NewSongPage() {
         bpmHint,
       });
     }
-    if (!file) {
-      throw new Error("Escolha um arquivo MP3, WAV, FLAC ou OGG (ou mude para a aba Colar link).");
-    }
+    if (!file) throw new Error("Escolha um arquivo de áudio (MP3, WAV, FLAC ou OGG).");
     return createUploadJob({
       file,
       title: trimmedTitle,
@@ -99,193 +97,307 @@ export function NewSongPage() {
     <section>
       <header className="page-head">
         <div>
-          <span className="eyebrow">Upload</span>
-          <h1>Nova transcrição</h1>
+          <span className="eyebrow">Nova transcrição</span>
+          <h1>Gerar partitura de bateria</h1>
           <p>
-            Envie um MP3 ou cole um link do YouTube. O app separa a bateria e gera a partitura em
-            PDF, SVG e MusicXML.
+            Envie uma música ou cole um link. A bateria é separada, transcrita e diagramada no
+            padrão PAS.
           </p>
         </div>
       </header>
 
-      <div className="upload-panel">
-        <form onSubmit={(event) => void handleSubmit(event)}>
-          <div className="tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={source === "file"}
-              className={`tab${source === "file" ? " active" : ""}`}
-              onClick={() => {
-                setSource("file");
-                setError(null);
-              }}
-            >
-              Enviar arquivo (MP3 / WAV)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={source === "url"}
-              className={`tab${source === "url" ? " active" : ""}`}
-              onClick={() => {
-                setSource("url");
-                setError(null);
-              }}
-            >
-              Colar link (YouTube / URL)
-            </button>
-          </div>
-
-          {source === "file" ? (
-            <>
-              <input
-                ref={fileInput}
-                type="file"
-                accept={ACCEPT}
-                hidden
-                onChange={(event) => {
-                  const chosen = event.target.files?.[0];
-                  if (chosen) pickFile(chosen);
+      <form className="form-layout" onSubmit={(event) => void handleSubmit(event)}>
+        <div className="form-main">
+          <FormSection index="01" title="Origem" description="De onde vem o áudio.">
+            <div className="segmented" role="tablist" aria-label="Origem do áudio">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={source === "file"}
+                onClick={() => {
+                  setSource("file");
+                  setError(null);
                 }}
-              />
-              <div
-                className={`dropzone${dragOver ? " dragover" : ""}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => fileInput.current?.click()}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
+              >
+                Arquivo
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={source === "url"}
+                onClick={() => {
+                  setSource("url");
+                  setError(null);
+                }}
+              >
+                Link
+              </button>
+            </div>
+
+            {source === "file" ? (
+              <>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept={ACCEPT}
+                  className="sr-only"
+                  onChange={(event) => {
+                    const chosen = event.target.files?.[0];
+                    if (chosen) pickFile(chosen);
+                  }}
+                />
+                <div
+                  className={`dropzone${dragOver ? " dragover" : ""}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => fileInput.current?.click()}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      fileInput.current?.click();
+                    }
+                  }}
+                  onDragOver={(event) => {
                     event.preventDefault();
-                    fileInput.current?.click();
-                  }
-                }}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragOver(true);
-                }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  setDragOver(false);
-                  const dropped = event.dataTransfer.files[0];
-                  if (dropped) pickFile(dropped);
-                }}
-              >
-                <div className="dropzone-icon">
-                  <svg
-                    width="24"
-                    height="24"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
-                  >
-                    <path d="M9 18V5l12-2v13" />
-                    <circle cx="6" cy="18" r="3" />
-                    <circle cx="18" cy="16" r="3" />
-                  </svg>
-                </div>
-                <div className="dropzone-text">
-                  <div className="dropzone-title">Arraste seu MP3 ou clique para escolher o áudio</div>
-                  <div className="dropzone-sub">
-                    Música completa ou faixa de bateria isolada (MP3, WAV, FLAC, OGG • até 100 MB)
+                    setDragOver(true);
+                  }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDragOver(false);
+                    const dropped = event.dataTransfer.files[0];
+                    if (dropped) pickFile(dropped);
+                  }}
+                >
+                  <div className="dropzone-icon" aria-hidden="true">
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    >
+                      <path d="M12 16V4" />
+                      <path d="M7 9l5-5 5 5" />
+                      <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+                    </svg>
                   </div>
-                  {file && (
-                    <div className="file-pill">
-                      {file.name} ({(file.size / (1024 * 1024)).toFixed(2)} MB)
-                    </div>
-                  )}
+                  <div className="dropzone-text">
+                    <span className="dropzone-title">
+                      {file ? file.name : "Arraste o áudio ou clique para escolher"}
+                    </span>
+                    <span className="dropzone-sub">
+                      {file
+                        ? `${(file.size / (1024 * 1024)).toFixed(2)} MB · clique para trocar`
+                        : "MP3, WAV, FLAC, OGG, M4A ou AIFF · até 100 MB"}
+                    </span>
+                  </div>
                 </div>
+              </>
+            ) : (
+              <div className="field">
+                <label htmlFor="urlInput">Link do vídeo ou áudio</label>
+                <input
+                  id="urlInput"
+                  type="url"
+                  placeholder="https://www.youtube.com/watch?v=..."
+                  autoComplete="off"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                />
+                <span className="hint">
+                  YouTube, YouTube Music, SoundCloud ou link direto. Vídeos de até 15 minutos.
+                </span>
               </div>
-            </>
-          ) : (
-            <div className="url-box">
-              <label htmlFor="urlInput">Link do YouTube ou URL de áudio</label>
-              <input
-                id="urlInput"
-                type="url"
-                className="url-input"
-                placeholder="https://www.youtube.com/watch?v=..."
-                autoComplete="off"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-              <div className="url-hint">
-                Suporta YouTube, YouTube Music, SoundCloud e links diretos de áudio (vídeos de até 15
-                minutos). O título é preenchido automaticamente se deixado em branco.
+            )}
+          </FormSection>
+
+          <FormSection index="02" title="Música" description="Dados exibidos na partitura.">
+            <div className="field-grid">
+              <div className="field">
+                <label htmlFor="titleInput">Título</label>
+                <input
+                  id="titleInput"
+                  type="text"
+                  placeholder="Ex.: Back in Black"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+                <span className="hint">Opcional. Usa o nome do arquivo ou do vídeo.</span>
+              </div>
+              <div className="field">
+                <label htmlFor="bpmInput">Andamento (BPM)</label>
+                <input
+                  id="bpmInput"
+                  type="number"
+                  min={40}
+                  max={240}
+                  step={1}
+                  placeholder="Detecção automática"
+                  value={bpm}
+                  onChange={(event) => setBpm(event.target.value)}
+                />
+                <span className="hint">Opcional. Informe quando a detecção errar.</span>
               </div>
             </div>
-          )}
+          </FormSection>
 
-          <div className="form-grid">
-            <div className="field">
-              <label htmlFor="titleInput">Título da partitura</label>
-              <input
-                id="titleInput"
-                type="text"
-                placeholder="Ex.: Back in Black (opcional)"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-              />
+          <FormSection index="03" title="Transcrição" description="Como a partitura é gerada.">
+            <div className="option-block">
+              <span className="group-label" id="mode-label">
+                Entrada
+              </span>
+              <div className="option-grid" role="radiogroup" aria-labelledby="mode-label">
+                <OptionCard<InputMode>
+                  name="mode"
+                  value="full"
+                  selected={mode}
+                  title="Música completa"
+                  description="Separa a bateria automaticamente com HTDemucs ou HPSS."
+                  onSelect={setMode}
+                />
+                <OptionCard<InputMode>
+                  name="mode"
+                  value="isolated"
+                  selected={mode}
+                  title="Bateria isolada"
+                  description="Pula a separação. Use quando já tem a faixa de bateria."
+                  onSelect={setMode}
+                />
+              </div>
             </div>
-            <div className="field">
-              <label htmlFor="modeSelect">Tipo de entrada</label>
-              <select
-                id="modeSelect"
-                value={mode}
-                onChange={(event) => setMode(event.target.value as InputMode)}
-              >
-                <option value="full">Música completa (separar bateria automaticamente)</option>
-                <option value="isolated">Bateria já isolada (pular separação)</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="subdivisionSelect">Grade rítmica</label>
-              <select
-                id="subdivisionSelect"
-                value={subdivision}
-                onChange={(event) =>
-                  setSubdivision(Number(event.target.value) === 8 ? 8 : 16)
-                }
-              >
-                <option value={16}>Semicolcheias (1/16 — mais detalhada)</option>
-                <option value={8}>Colcheias (1/8 — mais limpa)</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="bpmInput">BPM aproximado (opcional)</label>
-              <input
-                id="bpmInput"
-                type="number"
-                min={40}
-                max={240}
-                step={1}
-                placeholder="Detecção automática"
-                value={bpm}
-                onChange={(event) => setBpm(event.target.value)}
-              />
-            </div>
-          </div>
 
-          {error && <div className="error-banner show">{error}</div>}
+            <div className="option-block">
+              <span className="group-label" id="grid-label">
+                Grade rítmica
+              </span>
+              <div className="option-grid" role="radiogroup" aria-labelledby="grid-label">
+                <OptionCard<Subdivision>
+                  name="grid"
+                  value={16}
+                  selected={subdivision}
+                  title="Semicolcheias (1/16)"
+                  description="Mais detalhada. Indicada para viradas e preenchimentos rápidos."
+                  onSelect={setSubdivision}
+                />
+                <OptionCard<Subdivision>
+                  name="grid"
+                  value={8}
+                  selected={subdivision}
+                  title="Colcheias (1/8)"
+                  description="Partitura mais limpa e fácil de ler."
+                  onSelect={setSubdivision}
+                />
+              </div>
+            </div>
+          </FormSection>
+        </div>
 
-          <div className="actions-row">
+        <aside className="form-summary">
+          <span className="eyebrow">Resumo</span>
+          <dl className="facts">
+            <div>
+              <dt>Origem</dt>
+              <dd>{source === "file" ? "Arquivo" : "Link"}</dd>
+            </div>
+            <div>
+              <dt>Entrada</dt>
+              <dd>{MODE_LABEL[mode]}</dd>
+            </div>
+            <div>
+              <dt>Grade</dt>
+              <dd>{subdivision === 16 ? "1/16" : "1/8"}</dd>
+            </div>
+            <div>
+              <dt>Andamento</dt>
+              <dd>{bpm.trim() ? `${bpm.trim()} BPM` : "Automático"}</dd>
+            </div>
+          </dl>
+
+          {error && <div className="error-banner">{error}</div>}
+
+          <div className="summary-actions">
+            <button type="submit" className="btn btn-primary btn-block" disabled={busy !== null}>
+              {busy === "form" ? "Enviando..." : "Gerar partitura"}
+            </button>
             <button
               type="button"
-              className="btn btn-outline"
+              className="btn btn-outline btn-block"
               disabled={busy !== null}
               onClick={() => void handleDemo()}
             >
-              {busy === "demo" ? "Iniciando demo..." : "Testar com demo MP3"}
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={busy !== null}>
-              {busy === "form" ? "Enviando..." : "Gerar partitura completa"}
+              {busy === "demo" ? "Iniciando demo..." : "Testar com demo"}
             </button>
           </div>
-        </form>
-      </div>
+
+          <p className="summary-note">
+            O processamento roda em segundo plano. Acompanhe o andamento na biblioteca.
+          </p>
+        </aside>
+      </form>
     </section>
+  );
+}
+
+function FormSection({
+  index,
+  title,
+  description,
+  children,
+}: {
+  index: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="form-section">
+      <header className="form-section-head">
+        <span className="index">[{index}]</span>
+        <div>
+          <h2>{title}</h2>
+          <p>{description}</p>
+        </div>
+      </header>
+      <div className="form-section-body">{children}</div>
+    </section>
+  );
+}
+
+interface OptionCardProps<T extends string | number> {
+  name: string;
+  value: T;
+  selected: T;
+  title: string;
+  description: string;
+  onSelect: (value: T) => void;
+}
+
+function OptionCard<T extends string | number>({
+  name,
+  value,
+  selected,
+  title,
+  description,
+  onSelect,
+}: OptionCardProps<T>) {
+  const checked = value === selected;
+  return (
+    <label className={`option${checked ? " selected" : ""}`}>
+      <input
+        type="radio"
+        name={name}
+        value={String(value)}
+        checked={checked}
+        onChange={() => onSelect(value)}
+        className="sr-only"
+      />
+      <span className="option-mark" aria-hidden="true" />
+      <span className="option-text">
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </span>
+    </label>
   );
 }

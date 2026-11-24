@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineLabel, formatTime, pieceLabel } from "./format";
+import { engineLabel, engineShortLabel, formatTime, pieceLabel } from "./format";
 
 describe("formatTime", () => {
   it("formata segundos como m:ss", () => {
@@ -24,5 +24,11 @@ describe("rótulos", () => {
   it("traduz motores de separação", () => {
     expect(engineLabel("htdemucs")).toBe("Separação: HTDemucs (IA)");
     expect(engineLabel(null)).toBe("");
+  });
+
+  it("oferece rótulos curtos para a barra lateral", () => {
+    expect(engineShortLabel("hpss")).toBe("HPSS");
+    expect(engineShortLabel("none")).toBe("Isolada");
+    expect(engineShortLabel(undefined)).toBe("");
   });
 });

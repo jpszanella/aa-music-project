@@ -25,6 +25,18 @@ export function engineLabel(engine: string | null | undefined): string {
   return ENGINE_LABELS[engine] ?? engine;
 }
 
+const ENGINE_SHORT_LABELS: Record<string, string> = {
+  htdemucs: "HTDemucs",
+  hpss: "HPSS",
+  none: "Isolada",
+};
+
+/** Rótulo curto do motor de separação, para espaços estreitos (ex.: barra lateral). */
+export function engineShortLabel(engine: string | null | undefined): string {
+  if (!engine) return "";
+  return ENGINE_SHORT_LABELS[engine] ?? engine;
+}
+
 /** Formata segundos como m:ss. */
 export function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
