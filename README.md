@@ -21,3 +21,22 @@ Para músicas completas (com separação de bateria via HTDemucs):
 uv sync --extra separation
 uv run aa-drums transcribe caminho/musica.mp3 -o output/musica
 ```
+
+## Interface web (desenvolvimento)
+
+Backend (API e estúdio atual em `http://127.0.0.1:8000`):
+
+```bash
+cd pipeline
+uv run aa-drums serve
+```
+
+Frontend em outro terminal (Vite em `http://localhost:5173`, com `/api` encaminhado para a porta 8000):
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Testes e build do frontend: `npm run test`, `npm run build`.

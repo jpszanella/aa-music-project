@@ -19,6 +19,9 @@ outputs/
 *.mid
 *.musicxml
 
+# Node / frontend
+node_modules/
+
 # OS / Editors
 .DS_Store
 Thumbs.db
