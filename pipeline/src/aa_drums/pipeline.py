@@ -78,8 +78,18 @@ def run_pipeline(
                 out_dir / "drumless.wav", stems.drumless, sample_rate=sr
             )
 
-    # Track beats on the full mix (when available) for steadier pulse, or on isolated drums
-    beat_source = audio if not cfg.skip_separation else drums_audio
+    # When HTDemucs isolates clean drums, weight heavily toward the drum stem for
+    # laser-sharp beat/backbeat detection while keeping 15% of the full mix so
+    # drumless intros (e.g. solo guitar/piano) stay metrically anchored.
+    if separation_engine == "htdemucs":
+        n = min(audio.shape[-1], drums_audio.shape[-1])
+        beat_source = (0.85 * drums_audio[..., :n] + 0.15 * audio[..., :n]).astype(
+            drums_audio.dtype
+        )
+    elif cfg.skip_separation:
+        beat_source = drums_audio
+    else:
+        beat_source = audio
     sync_map = track_beats(
         audio=beat_source,
         sample_rate=sr,

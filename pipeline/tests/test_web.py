@@ -123,3 +123,50 @@ def test_web_demo_endpoint_and_input_validation(tmp_path: Path) -> None:
     # Reject invalid job_id (path traversal guard)
     bad_id = client.get("/api/jobs/../../etc/files/pdf")
     assert bad_id.status_code in (400, 404)
+
+
+def test_web_transcribe_url_endpoint(tmp_path: Path, monkeypatch) -> None:
+    from aa_drums import web as web_mod
+    from aa_drums.source import DownloadedAudio
+
+    mp3_bytes = _make_full_mix_mp3_bytes(bars=4, bpm=120.0)
+
+    def _fake_download(url: str, output_dir: Path | str, **_kwargs) -> DownloadedAudio:
+        out = Path(output_dir) / "input.mp3"
+        out.write_bytes(mp3_bytes)
+        return DownloadedAudio(
+            path=out,
+            title="YouTube Rock Classic",
+            source_url=url,
+            duration_sec=8.4,
+        )
+
+    monkeypatch.setattr(web_mod, "download_audio_from_url", _fake_download)
+
+    app = create_app(jobs_root=tmp_path / "jobs")
+    client = TestClient(app)
+
+    # Reject local SSRF URL before attempting download
+    blocked = client.post(
+        "/api/transcribe-url",
+        json={"url": "http://127.0.0.1:8000/secret.mp3"},
+    )
+    assert blocked.status_code == 400
+
+    # Valid YouTube URL end-to-end journey
+    res = client.post(
+        "/api/transcribe-url",
+        json={
+            "url": "https://www.youtube.com/watch?v=demo12345",
+            "skip_separation": False,
+            "subdivision": 16,
+            "bpm_hint": 120,
+        },
+    )
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["title"] == "YouTube Rock Classic"
+    assert payload["report"]["measure_count"] >= 4
+    assert client.get(payload["urls"]["pdf"]).content.startswith(b"%PDF-")
+    assert 'data-measure="1"' in client.get(payload["urls"]["svg"]).text
+    assert client.get(payload["urls"]["original_audio"]).status_code == 200

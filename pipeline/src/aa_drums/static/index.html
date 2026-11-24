@@ -134,6 +134,72 @@
       margin: 0 auto;
     }
 
+    .source-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      padding: 4px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      margin-bottom: 18px;
+    }
+
+    .source-tab {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .source-tab.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    .url-box {
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 24px 20px;
+      background: #FAFCFF;
+    }
+
+    .url-box label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+
+    .url-input {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      font-size: 14px;
+      background: var(--surface);
+      color: var(--text);
+      outline: none;
+    }
+
+    .url-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .url-hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
     .dropzone {
       border: 2px dashed var(--border-strong);
       border-radius: 12px;
@@ -569,11 +635,16 @@
     <section id="uploadView">
       <div class="hero">
         <h1>Da música inteira à partitura pronta de bateria.</h1>
-        <p>Envie um MP3, WAV, FLAC ou OGG. O app separa a bateria, detecta compassos sem drift e entrega a partitura completa em PDF, SVG e player sincronizado.</p>
+        <p>Envie um MP3/áudio ou cole um link do YouTube. O app separa a bateria, detecta compassos sem drift e entrega a partitura completa em PDF, SVG e player sincronizado.</p>
       </div>
 
       <div class="card upload-card">
         <form id="uploadForm">
+          <div class="source-tabs" id="sourceTabs">
+            <button type="button" class="source-tab active" data-tab="file">Enviar arquivo (MP3 / WAV)</button>
+            <button type="button" class="source-tab" data-tab="url">Colar link (YouTube / URL)</button>
+          </div>
+
           <div class="dropzone" id="dropzone">
             <input type="file" id="audioInput" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff" hidden />
             <div class="dropzone-icon">
@@ -586,6 +657,18 @@
             <div class="dropzone-title">Arraste seu MP3 ou clique para escolher o áudio</div>
             <div class="dropzone-sub">Suporta música completa ou faixa de bateria isolada (MP3, WAV, FLAC, OGG • até 100 MB)</div>
             <div id="selectedFilePill" class="file-pill hidden"></div>
+          </div>
+
+          <div class="url-box hidden" id="urlBox">
+            <label for="urlInput">Link do YouTube ou URL de áudio</label>
+            <input
+              type="url"
+              id="urlInput"
+              class="url-input"
+              placeholder="https://www.youtube.com/watch?v=..."
+              autocomplete="off"
+            />
+            <div class="url-hint">Suporta YouTube, YouTube Music, SoundCloud e links diretos de áudio (vídeos gravados de até 15 minutos). O título da música é preenchido automaticamente se deixado em branco.</div>
           </div>
 
           <div class="form-grid">
@@ -725,6 +808,7 @@
       none: "Bateria isolada",
     };
 
+    let inputMode = "file";
     let selectedFile = null;
     let currentJob = null;
     let currentStem = "original";
@@ -733,8 +817,11 @@
 
     const uploadView = document.getElementById("uploadView");
     const processingView = document.getElementById("processingView");
+    const processingText = document.getElementById("processingText");
     const resultView = document.getElementById("resultView");
     const dropzone = document.getElementById("dropzone");
+    const urlBox = document.getElementById("urlBox");
+    const urlInput = document.getElementById("urlInput");
     const audioInput = document.getElementById("audioInput");
     const selectedFilePill = document.getElementById("selectedFilePill");
     const titleInput = document.getElementById("titleInput");
@@ -811,11 +898,56 @@
       resultView.classList.toggle("hidden", name !== "result");
     }
 
+    document.querySelectorAll("#sourceTabs .source-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        inputMode = tab.dataset.tab;
+        clearError();
+        document.querySelectorAll("#sourceTabs .source-tab").forEach((t) => {
+          t.classList.toggle("active", t.dataset.tab === inputMode);
+        });
+        dropzone.classList.toggle("hidden", inputMode !== "file");
+        urlBox.classList.toggle("hidden", inputMode !== "url");
+        if (inputMode === "url") urlInput.focus();
+      });
+    });
+
     document.getElementById("uploadForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       clearError();
+
+      if (inputMode === "url") {
+        const rawUrl = urlInput.value.trim();
+        if (!rawUrl) {
+          showError("Cole uma URL válida (ex.: link do YouTube).");
+          return;
+        }
+        processingText.textContent =
+          "Baixando áudio da URL, separando bateria e diagramando a partitura completa no padrão PAS.";
+        switchView("processing");
+        try {
+          const res = await fetch("/api/transcribe-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: rawUrl,
+              title: titleInput.value.trim() || null,
+              skip_separation: modeSelect.value === "isolated",
+              subdivision: Number(subdivisionSelect.value),
+              bpm_hint: bpmInput.value.trim() ? Number(bpmInput.value.trim()) : null,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Falha ao transcrever a URL.");
+          await loadJobResult(data);
+        } catch (err) {
+          switchView("upload");
+          showError(err.message);
+        }
+        return;
+      }
+
       if (!selectedFile) {
-        showError("Escolha um arquivo MP3, WAV, FLAC ou OGG (ou clique em Testar com Demo MP3).");
+        showError("Escolha um arquivo MP3, WAV, FLAC ou OGG (ou mude para a aba Colar link).");
         return;
       }
 
@@ -826,6 +958,8 @@
       form.append("subdivision", subdivisionSelect.value);
       if (bpmInput.value.trim()) form.append("bpm_hint", bpmInput.value.trim());
 
+      processingText.textContent =
+        "Separando bateria, detectando andamento e diagramando a partitura completa no padrão PAS.";
       switchView("processing");
       try {
         const res = await fetch("/api/transcribe", { method: "POST", body: form });
