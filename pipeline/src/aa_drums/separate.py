@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import librosa
 import numpy as np
@@ -10,6 +10,8 @@ import numpy as np
 from aa_drums.audio import DEFAULT_SAMPLE_RATE, ensure_stereo
 
 SeparationBackend = Literal["auto", "htdemucs", "hpss"]
+
+_DEMUCS_MODEL_CACHE: dict[tuple[str, str], Any] = {}
 
 
 @dataclass
@@ -120,9 +122,13 @@ def separate_drums(
 
     stereo = ensure_stereo(audio)
     target_device = _resolve_device(device)
-    model = get_model(model_name)
-    model.to(target_device)
-    model.eval()
+    cache_key = (model_name, target_device)
+    model = _DEMUCS_MODEL_CACHE.get(cache_key)
+    if model is None:
+        model = get_model(model_name)
+        model.to(target_device)
+        model.eval()
+        _DEMUCS_MODEL_CACHE[cache_key] = model
 
     model_sr = int(model.samplerate)
     working_audio = stereo
@@ -131,25 +137,36 @@ def separate_drums(
             stereo, orig_sr=sample_rate, target_sr=model_sr, axis=-1
         ).astype(np.float32)
 
-    mix_tensor = torch.from_numpy(working_audio).unsqueeze(0).to(target_device)
+    # Keep full mix in host RAM and let Demucs stream chunks to GPU (`device=target_device`)
+    mix_tensor = torch.from_numpy(working_audio).unsqueeze(0)
 
     with torch.no_grad():
         # sources shape: (batch=1, num_sources, channels=2, samples)
-        sources = apply_model(model, mix_tensor, split=True, overlap=0.25, progress=False)[0]
+        sources = apply_model(
+            model,
+            mix_tensor,
+            device=target_device,
+            split=True,
+            overlap=0.25,
+            progress=False,
+        )[0]
 
     source_names = list(model.sources)
     if "drums" not in source_names:
         raise RuntimeError(f"Model '{model_name}' does not provide a 'drums' stem: {source_names}")
 
     drums_idx = source_names.index("drums")
-    drums_tensor = sources[drums_idx]
+    drums_tensor = sources[drums_idx].cpu()
     drumless_tensor = sum(
-        (sources[i] for i in range(len(source_names)) if i != drums_idx),
+        (sources[i].cpu() for i in range(len(source_names)) if i != drums_idx),
         torch.zeros_like(drums_tensor),
     )
 
-    drums_np = drums_tensor.cpu().numpy().astype(np.float32)
-    drumless_np = drumless_tensor.cpu().numpy().astype(np.float32)
+    drums_np = drums_tensor.numpy().astype(np.float32)
+    drumless_np = drumless_tensor.numpy().astype(np.float32)
+
+    if target_device == "cuda" and torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     if model_sr != sample_rate:
         drums_np = librosa.resample(

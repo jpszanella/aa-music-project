@@ -11,10 +11,22 @@ import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel
 
 from aa_drums.models import DrumPiece, TranscriptionArtifacts
 from aa_drums.pipeline import PipelineConfig, run_pipeline
 from aa_drums.separate import is_htdemucs_available
+from aa_drums.source import download_audio_from_url, validate_media_url
+
+
+class UrlTranscribeRequest(BaseModel):
+    """JSON payload for transcribing audio directly from a URL (e.g. YouTube)."""
+
+    url: str
+    title: str | None = None
+    skip_separation: bool = False
+    subdivision: int = 16
+    bpm_hint: float | None = None
 
 _ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif"}
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{12}$")
@@ -243,7 +255,51 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
             "status": "ok",
             "htdemucs_available": is_htdemucs_available(),
             "default_separation": "htdemucs" if is_htdemucs_available() else "hpss",
+            "url_download_available": True,
         }
+
+    @app.post("/api/transcribe-url")
+    async def transcribe_url(req: UrlTranscribeRequest) -> dict[str, Any]:
+        if req.subdivision not in (8, 16):
+            raise HTTPException(status_code=422, detail="Subdivisão deve ser 8 ou 16.")
+
+        try:
+            clean_url = validate_media_url(req.url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        job_id = uuid.uuid4().hex[:12]
+        job_dir = root_dir / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            downloaded = await run_in_threadpool(download_audio_from_url, clean_url, job_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        resolved_title = (
+            req.title.strip() if req.title and req.title.strip() else downloaded.title
+        )
+        cfg = PipelineConfig(
+            skip_separation=req.skip_separation,
+            separation_backend="auto",
+            save_stems=not req.skip_separation,
+            subdivisions_per_beat=req.subdivision // 4,
+            bpm_hint=req.bpm_hint if (req.bpm_hint and req.bpm_hint > 0) else None,
+            title=resolved_title,
+        )
+
+        try:
+            artifacts = await run_in_threadpool(run_pipeline, downloaded.path, job_dir, cfg)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Não foi possível transcrever o áudio da URL: {exc}",
+            ) from exc
+
+        return _job_response_payload(job_id, job_dir, artifacts)
 
     @app.post("/api/transcribe")
     async def transcribe_upload(

@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.table import Table
 
 from aa_drums.pipeline import PipelineConfig, run_pipeline
+from aa_drums.source import download_audio_from_url, is_url
 
 app = typer.Typer(
     name="aa-drums",
@@ -23,9 +24,11 @@ console = Console()
 
 @app.command()
 def transcribe(
-    audio_file: Annotated[
-        Path,
-        typer.Argument(exists=True, dir_okay=False, readable=True, help="Input audio file."),
+    audio_source: Annotated[
+        str,
+        typer.Argument(
+            help="Local audio file path (MP3/WAV/FLAC/OGG) or media URL (e.g. YouTube link)."
+        ),
     ],
     output_dir: Annotated[
         Path,
@@ -69,10 +72,27 @@ def transcribe(
         typer.Option("--title", help="Title shown on the generated drum sheet."),
     ] = None,
 ) -> None:
-    """Transcribe an audio file into ready-to-read drum sheet music (PDF + SVG + HTML + MIDI)."""
+    """Transcribe an audio file or URL (e.g. YouTube) into drum sheet music (PDF + SVG + HTML)."""
     if subdivision not in (8, 16):
         console.print("[red]Error:[/red] --subdivision must be 8 or 16.")
         raise typer.Exit(code=2)
+
+    resolved_title = title
+    if is_url(audio_source):
+        with console.status("[bold]Downloading audio from URL...[/bold]"):
+            try:
+                downloaded = download_audio_from_url(audio_source, output_dir)
+            except Exception as exc:
+                console.print(f"[red]Download failed:[/red] {exc}")
+                raise typer.Exit(code=1) from exc
+        audio_file = downloaded.path
+        if not resolved_title:
+            resolved_title = downloaded.title
+    else:
+        audio_file = Path(audio_source)
+        if not audio_file.is_file():
+            console.print(f"[red]Error:[/red] Audio file not found: {audio_file}")
+            raise typer.Exit(code=2)
 
     config = PipelineConfig(
         skip_separation=skip_separation,
@@ -81,7 +101,7 @@ def transcribe(
         device=device,
         subdivisions_per_beat=subdivision // 4,
         bpm_hint=bpm_hint,
-        title=title,
+        title=resolved_title,
     )
 
     with console.status(f"[bold]Processing {audio_file.name}...[/bold]"):
