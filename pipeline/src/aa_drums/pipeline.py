@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +14,18 @@ from aa_drums.quantize import quantize_hits
 from aa_drums.render import write_sheet_html, write_sheet_pdf, write_sheet_svg
 from aa_drums.separate import SeparationBackend, separate_drums
 from aa_drums.transcribe import DrumTranscriber, SpectralDrumTranscriber
+
+PIPELINE_STAGES: tuple[tuple[str, str, int], ...] = (
+    ("load", "Carregando áudio", 5),
+    ("separate", "Separando bateria", 40),
+    ("beats", "Detectando andamento e compassos", 15),
+    ("transcribe", "Transcrevendo peças", 20),
+    ("quantize", "Quantizando notas", 5),
+    ("engrave", "Gerando partitura", 15),
+)
+"""Etapas do pipeline na ordem de execução: (id, rótulo em pt-BR, peso relativo)."""
+
+StageCallback = Callable[[str], None]
 
 
 @dataclass
@@ -37,6 +50,7 @@ def run_pipeline(
     output_dir: Path | str,
     config: PipelineConfig | None = None,
     transcriber: DrumTranscriber | None = None,
+    on_stage: StageCallback | None = None,
 ) -> TranscriptionArtifacts:
     """Run the full drum transcription pipeline on an audio file.
 
@@ -53,6 +67,11 @@ def run_pipeline(
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    def _enter(stage: str) -> None:
+        if on_stage is not None:
+            on_stage(stage)
+
+    _enter("load")
     title = cfg.title or in_path.stem.replace("_", " ").replace("-", " ").strip().title()
     audio, sr = load_audio(in_path, sample_rate=cfg.sample_rate, mono=False)
 
@@ -60,6 +79,7 @@ def run_pipeline(
     drumless_audio_path: Path | None = None
     separation_engine = "none"
 
+    _enter("separate")
     if cfg.skip_separation:
         drums_audio = audio
     else:
@@ -90,6 +110,7 @@ def run_pipeline(
         beat_source = drums_audio
     else:
         beat_source = audio
+    _enter("beats")
     sync_map = track_beats(
         audio=beat_source,
         sample_rate=sr,
@@ -98,9 +119,11 @@ def run_pipeline(
         bpm_hint=cfg.bpm_hint,
     )
 
+    _enter("transcribe")
     active_transcriber = transcriber or SpectralDrumTranscriber()
     raw_hits = active_transcriber.transcribe(drums_audio, sample_rate=sr)
 
+    _enter("quantize")
     score = quantize_hits(
         hits=raw_hits,
         sync_map=sync_map,
@@ -108,6 +131,7 @@ def run_pipeline(
         title=title,
     )
 
+    _enter("engrave")
     sync_map_path = out_dir / "sync_map.json"
     sync_map_path.write_text(sync_map.model_dump_json(indent=2), encoding="utf-8")
 

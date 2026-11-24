@@ -397,6 +397,38 @@
       font-weight: 600;
     }
 
+    .step-chip.done {
+      background: var(--surface-soft);
+      color: var(--text);
+    }
+
+    .progress-track {
+      width: 100%;
+      max-width: 420px;
+      height: 8px;
+      margin: 22px auto 0;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.4s ease;
+    }
+
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      max-width: 420px;
+      margin: 8px auto 0;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
     .hidden { display: none !important; }
 
     /* Result workspace */
@@ -710,14 +742,13 @@
     <section id="processingView" class="card processing-card hidden">
       <div class="spinner"></div>
       <h2 style="margin:0 0 6px;font-size:20px;">Transcrevendo sua música...</h2>
-      <p style="margin:0;color:var(--text-muted);font-size:14px;" id="processingText">
-        Separando bateria, detectando andamento e diagramando a partitura completa no padrão PAS.
-      </p>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      <div class="progress-meta"><span id="progressLabel">Na fila</span><span id="progressPct">0%</span></div>
       <div class="progress-steps">
-        <span class="step-chip active">1. Áudio &amp; Separação</span>
-        <span class="step-chip active">2. Beat Tracking</span>
-        <span class="step-chip active">3. Transcrição de Peças</span>
-        <span class="step-chip active">4. Partitura PDF + SVG</span>
+        <span class="step-chip">1. Áudio &amp; Separação</span>
+        <span class="step-chip">2. Beat Tracking</span>
+        <span class="step-chip">3. Transcrição de Peças</span>
+        <span class="step-chip">4. Partitura PDF + SVG</span>
       </div>
     </section>
 
@@ -817,7 +848,9 @@
 
     const uploadView = document.getElementById("uploadView");
     const processingView = document.getElementById("processingView");
-    const processingText = document.getElementById("processingText");
+    const progressFill = document.getElementById("progressFill");
+    const progressLabel = document.getElementById("progressLabel");
+    const progressPct = document.getElementById("progressPct");
     const resultView = document.getElementById("resultView");
     const dropzone = document.getElementById("dropzone");
     const urlBox = document.getElementById("urlBox");
@@ -911,6 +944,49 @@
       });
     });
 
+    const STAGE_CHIP = { prepare: 0, load: 0, separate: 0, beats: 1, transcribe: 2, quantize: 2, engrave: 3 };
+
+    function renderProgress(job) {
+      progressFill.style.width = `${job.progress}%`;
+      progressPct.textContent = `${job.progress}%`;
+      progressLabel.textContent = job.stage_label;
+      const current = STAGE_CHIP[job.stage];
+      document.querySelectorAll("#processingView .step-chip").forEach((chip, idx) => {
+        chip.classList.toggle("done", current !== undefined && idx < current);
+        chip.classList.toggle("active", idx === current);
+      });
+    }
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function pollJob(jobId) {
+      for (;;) {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        const job = await res.json();
+        if (!res.ok) throw new Error(job.detail || "Não foi possível acompanhar a transcrição.");
+        if (job.status === "done") return job;
+        if (job.status === "failed") throw new Error(job.error || "Falha ao transcrever a música.");
+        renderProgress(job);
+        await sleep(1000);
+      }
+    }
+
+    async function submitJob(send) {
+      clearError();
+      switchView("processing");
+      renderProgress({ progress: 0, stage: "queued", stage_label: "Enviando..." });
+      try {
+        const res = await send();
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Falha ao enviar a música.");
+        const job = data.status === "done" ? data : await pollJob(data.job_id);
+        await loadJobResult(job);
+      } catch (err) {
+        switchView("upload");
+        showError(err.message);
+      }
+    }
+
     document.getElementById("uploadForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       clearError();
@@ -921,11 +997,8 @@
           showError("Cole uma URL válida (ex.: link do YouTube).");
           return;
         }
-        processingText.textContent =
-          "Baixando áudio da URL, separando bateria e diagramando a partitura completa no padrão PAS.";
-        switchView("processing");
-        try {
-          const res = await fetch("/api/transcribe-url", {
+        await submitJob(() =>
+          fetch("/api/jobs/url", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -935,14 +1008,8 @@
               subdivision: Number(subdivisionSelect.value),
               bpm_hint: bpmInput.value.trim() ? Number(bpmInput.value.trim()) : null,
             }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.detail || "Falha ao transcrever a URL.");
-          await loadJobResult(data);
-        } catch (err) {
-          switchView("upload");
-          showError(err.message);
-        }
+          })
+        );
         return;
       }
 
@@ -958,33 +1025,12 @@
       form.append("subdivision", subdivisionSelect.value);
       if (bpmInput.value.trim()) form.append("bpm_hint", bpmInput.value.trim());
 
-      processingText.textContent =
-        "Separando bateria, detectando andamento e diagramando a partitura completa no padrão PAS.";
-      switchView("processing");
-      try {
-        const res = await fetch("/api/transcribe", { method: "POST", body: form });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Falha ao transcrever o áudio.");
-        await loadJobResult(data);
-      } catch (err) {
-        switchView("upload");
-        showError(err.message);
-      }
+      await submitJob(() => fetch("/api/jobs", { method: "POST", body: form }));
     });
 
-    document.getElementById("demoBtn").addEventListener("click", async () => {
-      clearError();
-      switchView("processing");
-      try {
-        const res = await fetch("/api/demo", { method: "POST" });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Erro ao gerar demo.");
-        await loadJobResult(data);
-      } catch (err) {
-        switchView("upload");
-        showError(err.message);
-      }
-    });
+    document.getElementById("demoBtn").addEventListener("click", () =>
+      submitJob(() => fetch("/api/jobs/demo", { method: "POST" }))
+    );
 
     async function loadJobResult(job) {
       currentJob = job;

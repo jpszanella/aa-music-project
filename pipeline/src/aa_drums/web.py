@@ -2,21 +2,40 @@ from __future__ import annotations
 
 import json
 import re
-import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import soundfile as sf
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.concurrency import run_in_threadpool
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from aa_drums.models import DrumPiece, TranscriptionArtifacts
-from aa_drums.pipeline import PipelineConfig, run_pipeline
+from aa_drums.jobs import (
+    JOB_ID_RE,
+    JobBusyError,
+    JobMeta,
+    JobQueue,
+    JobTracker,
+    Stage,
+    delete_job,
+    list_jobs,
+    new_job_id,
+    new_job_meta,
+    read_job_meta,
+    recover_interrupted_jobs,
+    write_job_meta,
+)
+from aa_drums.models import DrumPiece
+from aa_drums.pipeline import PIPELINE_STAGES, PipelineConfig, run_pipeline
 from aa_drums.separate import is_htdemucs_available
 from aa_drums.source import download_audio_from_url, validate_media_url
+
+DEMO_TITLE = "Demo Rock Groove (MP3)"
 
 
 class UrlTranscribeRequest(BaseModel):
@@ -28,8 +47,8 @@ class UrlTranscribeRequest(BaseModel):
     subdivision: int = 16
     bpm_hint: float | None = None
 
+
 _ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif"}
-_JOB_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -182,24 +201,75 @@ def _synthesize_demo_song_mp3(out_path: Path, sample_rate: int = 44_100) -> Path
     return out_path
 
 
-def _job_response_payload(
-    job_id: str,
-    job_dir: Path,
-    artifacts: TranscriptionArtifacts | None = None,
-) -> dict[str, Any]:
-    report_path = job_dir / "report.json"
-    sync_map_path = job_dir / "sync_map.json"
-    if not report_path.exists() or not sync_map_path.exists():
-        raise HTTPException(status_code=404, detail="Transcrição não encontrada.")
+@dataclass(frozen=True)
+class _JobSpec:
+    """Parâmetros necessários para executar um job em segundo plano."""
 
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    sync_map = json.loads(sync_map_path.read_text(encoding="utf-8"))
+    source: Literal["upload", "url", "demo"]
+    subdivision: int
+    skip_separation: bool
+    bpm_hint: float | None
+    title: str | None
+    input_path: Path | None = None
+    url: str | None = None
 
+
+_PREPARE_STAGES: dict[str, Stage] = {
+    "url": ("prepare", "Baixando áudio", 5),
+    "demo": ("prepare", "Gerando áudio de demonstração", 5),
+}
+_PREPARE_ERRORS: dict[str, str] = {
+    "url": "Não foi possível baixar o áudio da URL",
+    "demo": "Não foi possível gerar a demonstração",
+}
+
+
+def _execute_job(job_dir: Path, meta: JobMeta, spec: _JobSpec) -> None:
+    """Executa o pipeline completo de um job, mantendo job.json atualizado. Roda na fila."""
+    prepare = _PREPARE_STAGES.get(spec.source)
+    stages: list[Stage] = ([prepare] if prepare else []) + list(PIPELINE_STAGES)
+    tracker = JobTracker(job_dir, meta, stages)
+    try:
+        input_path = spec.input_path
+        title = spec.title
+        if spec.source == "url":
+            tracker.enter("prepare")
+            downloaded = download_audio_from_url(spec.url or "", job_dir)
+            input_path = downloaded.path
+            title = title or downloaded.title
+        elif spec.source == "demo":
+            tracker.enter("prepare")
+            input_path = job_dir / "input.mp3"
+            _synthesize_demo_song_mp3(input_path)
+
+        if input_path is None:
+            raise RuntimeError("arquivo de áudio ausente")
+
+        resolved_title = title or "Partitura de Bateria"
+        tracker.set_title(resolved_title)
+        cfg = PipelineConfig(
+            skip_separation=spec.skip_separation,
+            separation_backend="auto",
+            save_stems=not spec.skip_separation,
+            subdivisions_per_beat=spec.subdivision // 4,
+            bpm_hint=spec.bpm_hint,
+            title=resolved_title,
+        )
+        run_pipeline(input_path, job_dir, config=cfg, on_stage=tracker.enter)
+        tracker.complete()
+    except Exception as exc:
+        prefix = None
+        if tracker.current_stage == "prepare":
+            prefix = _PREPARE_ERRORS.get(spec.source)
+        prefix = prefix or "Não foi possível processar o áudio"
+        tracker.fail(f"{prefix}: {exc}")
+
+
+def _artifact_urls(job_id: str, job_dir: Path) -> dict[str, str | None]:
     has_drums = (job_dir / "drums.wav").exists()
     has_drumless = (job_dir / "drumless.wav").exists()
     has_original = any(job_dir.glob("input.*"))
-
-    urls: dict[str, str | None] = {
+    return {
         "pdf": f"/api/jobs/{job_id}/files/pdf?download=1",
         "pdf_inline": f"/api/jobs/{job_id}/files/pdf",
         "svg": f"/api/jobs/{job_id}/files/svg",
@@ -212,20 +282,47 @@ def _job_response_payload(
         "drumless_audio": f"/api/jobs/{job_id}/files/drumless" if has_drumless else None,
     }
 
-    return {
-        "job_id": job_id,
-        "title": report.get("title", "Partitura de Bateria"),
-        "separation_engine": (
-            artifacts.separation_engine if artifacts else report.get("separation_engine", "none")
-        ),
-        "report": report,
-        "sync_map": sync_map,
-        "urls": urls,
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _job_payload(meta: JobMeta, job_dir: Path, *, detail: bool) -> dict[str, Any]:
+    """Resumo do job para a biblioteca; com detail=True inclui relatório, sync map e URLs."""
+    report = _read_json(job_dir / "report.json") if meta.status == "done" else None
+    payload: dict[str, Any] = {
+        "job_id": meta.job_id,
+        "title": meta.title,
+        "source": meta.source,
+        "status": meta.status,
+        "stage": meta.stage,
+        "stage_label": meta.stage_label,
+        "progress": meta.progress,
+        "error": meta.error,
+        "created_at": meta.created_at,
+        "updated_at": meta.updated_at,
+        "separation_engine": report.get("separation_engine", "none") if report else None,
+        "bpm_avg": report.get("bpm_avg") if report else None,
+        "measure_count": report.get("measure_count") if report else None,
     }
+    if detail:
+        payload["report"] = report
+        payload["sync_map"] = _read_json(job_dir / "sync_map.json") if report else None
+        payload["urls"] = _artifact_urls(meta.job_id, job_dir) if report else None
+    return payload
+
+
+def _load_detail(job_dir: Path) -> dict[str, Any]:
+    meta = read_job_meta(job_dir)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Transcrição não encontrada.")
+    return _job_payload(meta, job_dir, detail=True)
 
 
 def _safe_job_dir(jobs_root: Path, job_id: str) -> Path:
-    if not _JOB_ID_RE.match(job_id):
+    if not JOB_ID_RE.match(job_id):
         raise HTTPException(status_code=400, detail="ID de transcrição inválido.")
     job_dir = jobs_root / job_id
     if not job_dir.is_dir():
@@ -237,12 +334,31 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
     """Create the self-contained aa-drums web application."""
     root_dir = Path(jobs_root) if jobs_root is not None else Path("output/web_jobs")
     root_dir.mkdir(parents=True, exist_ok=True)
+    recover_interrupted_jobs(root_dir)
+    worker = JobQueue()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        worker.stop()
 
     app = FastAPI(
         title="aa-drums",
         description="Transcreva áudios em partituras de bateria prontas (PAS PDF/SVG + player).",
         version="0.1.0",
+        lifespan=lifespan,
     )
+
+    def _create_job_dir() -> tuple[str, Path]:
+        job_id = new_job_id()
+        job_dir = root_dir / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+        return job_id, job_dir
+
+    def _enqueue(job_dir: Path, meta: JobMeta, spec: _JobSpec) -> dict[str, Any]:
+        write_job_meta(job_dir, meta)
+        worker.submit(partial(_execute_job, job_dir, meta, spec))
+        return _load_detail(job_dir)
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> HTMLResponse:
@@ -258,51 +374,38 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
             "url_download_available": True,
         }
 
-    @app.post("/api/transcribe-url")
-    async def transcribe_url(req: UrlTranscribeRequest) -> dict[str, Any]:
+    @app.get("/api/jobs")
+    async def list_all_jobs() -> dict[str, Any]:
+        items = [
+            _job_payload(meta, root_dir / meta.job_id, detail=False)
+            for meta in list_jobs(root_dir)
+        ]
+        return {"items": items}
+
+    @app.post("/api/jobs/url", status_code=202)
+    async def create_url_job(req: UrlTranscribeRequest) -> dict[str, Any]:
         if req.subdivision not in (8, 16):
             raise HTTPException(status_code=422, detail="Subdivisão deve ser 8 ou 16.")
-
         try:
             clean_url = validate_media_url(req.url)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = root_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-
-        try:
-            downloaded = await run_in_threadpool(download_audio_from_url, clean_url, job_dir)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        resolved_title = (
-            req.title.strip() if req.title and req.title.strip() else downloaded.title
-        )
-        cfg = PipelineConfig(
+        title = req.title.strip() if req.title and req.title.strip() else None
+        job_id, job_dir = _create_job_dir()
+        meta = new_job_meta(job_id, source="url", title=title or "Obtendo título...")
+        spec = _JobSpec(
+            source="url",
+            subdivision=req.subdivision,
             skip_separation=req.skip_separation,
-            separation_backend="auto",
-            save_stems=not req.skip_separation,
-            subdivisions_per_beat=req.subdivision // 4,
             bpm_hint=req.bpm_hint if (req.bpm_hint and req.bpm_hint > 0) else None,
-            title=resolved_title,
+            title=title,
+            url=clean_url,
         )
+        return _enqueue(job_dir, meta, spec)
 
-        try:
-            artifacts = await run_in_threadpool(run_pipeline, downloaded.path, job_dir, cfg)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Não foi possível transcrever o áudio da URL: {exc}",
-            ) from exc
-
-        return _job_response_payload(job_id, job_dir, artifacts)
-
-    @app.post("/api/transcribe")
-    async def transcribe_upload(
+    @app.post("/api/jobs", status_code=202)
+    async def create_upload_job(
         file: UploadFile = File(...),  # noqa: B008
         title: str | None = Form(default=None),
         skip_separation: bool = Form(default=False),
@@ -329,10 +432,7 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
         if len(raw_bytes) > _MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Arquivo excede o limite de 100 MB.")
 
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = root_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-
+        job_id, job_dir = _create_job_dir()
         input_path = job_dir / f"input{ext}"
         input_path.write_bytes(raw_bytes)
 
@@ -341,50 +441,45 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
             if title and title.strip()
             else Path(original_name).stem.replace("_", " ").replace("-", " ").strip().title()
         )
-        cfg = PipelineConfig(
+        meta = new_job_meta(
+            job_id, source="upload", title=resolved_title, input_name=original_name
+        )
+        spec = _JobSpec(
+            source="upload",
+            subdivision=subdivision,
             skip_separation=skip_separation,
-            separation_backend="auto",
-            save_stems=not skip_separation,
-            subdivisions_per_beat=subdivision // 4,
             bpm_hint=bpm_hint if (bpm_hint and bpm_hint > 0) else None,
             title=resolved_title,
+            input_path=input_path,
         )
+        return _enqueue(job_dir, meta, spec)
 
-        try:
-            artifacts = await run_in_threadpool(run_pipeline, input_path, job_dir, cfg)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Não foi possível processar o áudio: {exc}",
-            ) from exc
-
-        return _job_response_payload(job_id, job_dir, artifacts)
-
-    @app.post("/api/demo")
-    async def transcribe_demo() -> dict[str, Any]:
-        """Generate a built-in full-mix MP3 demo and run the complete transcription pipeline."""
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = root_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-
-        input_path = job_dir / "input.mp3"
-        await run_in_threadpool(_synthesize_demo_song_mp3, input_path)
-
-        cfg = PipelineConfig(
+    @app.post("/api/jobs/demo", status_code=202)
+    async def create_demo_job() -> dict[str, Any]:
+        """Generate a built-in full-mix MP3 demo and transcribe it in the background."""
+        job_id, job_dir = _create_job_dir()
+        meta = new_job_meta(job_id, source="demo", title=DEMO_TITLE)
+        spec = _JobSpec(
+            source="demo",
+            subdivision=16,
             skip_separation=False,
-            separation_backend="auto",
-            save_stems=True,
-            subdivisions_per_beat=4,
             bpm_hint=120.0,
-            title="Demo Rock Groove (MP3)",
+            title=DEMO_TITLE,
         )
-        artifacts = await run_in_threadpool(run_pipeline, input_path, job_dir, cfg)
-        return _job_response_payload(job_id, job_dir, artifacts)
+        return _enqueue(job_dir, meta, spec)
 
     @app.get("/api/jobs/{job_id}")
     async def get_job(job_id: str) -> dict[str, Any]:
+        return _load_detail(_safe_job_dir(root_dir, job_id))
+
+    @app.delete("/api/jobs/{job_id}", status_code=204)
+    async def remove_job(job_id: str) -> Response:
         job_dir = _safe_job_dir(root_dir, job_id)
-        return _job_response_payload(job_id, job_dir)
+        try:
+            delete_job(job_dir)
+        except JobBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(status_code=204)
 
     @app.get("/api/jobs/{job_id}/audio/original")
     async def get_original_audio(job_id: str) -> FileResponse:
