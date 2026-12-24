@@ -32,14 +32,8 @@ def _is_blocked_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    # `is_global` also excludes ranges such as carrier-grade NAT (100.64.0.0/10).
+    return bool(not ip.is_global or ip.is_multicast or ip.is_reserved)
 
 
 def validate_media_url(url: str) -> str:
@@ -122,8 +116,13 @@ def download_audio_from_url(
     url: str,
     output_dir: Path | str,
     max_duration_sec: int = DEFAULT_MAX_DURATION_SEC,
+    allow_generic: bool = True,
 ) -> DownloadedAudio:
-    """Download audio from YouTube or any yt-dlp-supported URL and convert to `input.mp3`."""
+    """Download audio from YouTube or any yt-dlp-supported URL and convert to `input.mp3`.
+
+    `allow_generic=False` limits yt-dlp to its site-specific extractors. The generic one follows
+    any link or redirect, which a server must not do on behalf of its users.
+    """
     clean_url = validate_media_url(url)
     _ensure_public_host(clean_url)
 
@@ -146,7 +145,10 @@ def download_audio_from_url(
         "outtmpl": raw_template,
         "socket_timeout": 30,
         "retries": 2,
+        "max_filesize": 200 * 1024 * 1024,
     }
+    if not allow_generic:
+        ydl_opts["allowed_extractors"] = ["default", "-generic"]
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

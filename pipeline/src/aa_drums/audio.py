@@ -7,6 +7,17 @@ import numpy as np
 import soundfile as sf
 
 DEFAULT_SAMPLE_RATE = 44_100
+MAX_DURATION_SEC = 900  # 15 minutes
+
+
+def check_duration(path: Path | str, max_sec: float = MAX_DURATION_SEC) -> None:
+    """Reject overlong audio from its header, before decoding it all into memory."""
+    try:
+        duration = sf.info(str(path)).duration
+    except Exception:
+        duration = librosa.get_duration(path=str(path))
+    if duration > max_sec:
+        raise ValueError(f"O áudio excede o limite de {int(max_sec // 60)} minutos.")
 
 
 def load_audio(

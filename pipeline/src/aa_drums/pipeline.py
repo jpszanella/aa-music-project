@@ -12,7 +12,9 @@ from aa_drums.models import TranscriptionArtifacts
 from aa_drums.quantize import quantize_hits
 from aa_drums.render import write_sheet_html, write_sheet_pdf, write_sheet_svg
 from aa_drums.separate import SeparationBackend, separate_drums
+from aa_drums.tab import write_tab
 from aa_drums.transcribe import DrumTranscriber, SpectralDrumTranscriber
+from aa_drums.validate import validate_musicxml, validate_score
 
 
 @dataclass
@@ -117,6 +119,10 @@ def run_pipeline(
     pdf_path = write_sheet_pdf(score, out_dir / "sheet.pdf")
     svg_path = write_sheet_svg(score, out_dir / "sheet.svg")
     html_path = write_sheet_html(score, out_dir / "sheet.html")
+    tab_path = write_tab(score, out_dir / "drums.txt")
+    issues = validate_score(score) + validate_musicxml(
+        musicxml_path.read_text(encoding="utf-8"), score
+    )
 
     piece_counts = Counter(hit.piece.value for hit in score.hits)
     report = {
@@ -130,6 +136,7 @@ def run_pipeline(
         "raw_hit_count": len(raw_hits),
         "quantized_hit_count": len(score.hits),
         "piece_counts": dict(sorted(piece_counts.items())),
+        "validation": [issue.as_dict() for issue in issues],
     }
     report_path = out_dir / "report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -144,6 +151,7 @@ def run_pipeline(
         pdf_path=pdf_path,
         svg_path=svg_path,
         html_path=html_path,
+        tab_path=tab_path,
         report_path=report_path,
         bpm_avg=sync_map.bpm_avg,
         measure_count=len(sync_map.measures),

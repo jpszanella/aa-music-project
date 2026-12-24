@@ -24,3 +24,5 @@ outputs/
 Thumbs.db
 .vscode/
 .idea/
+.coverage
+requirements-audit.txt

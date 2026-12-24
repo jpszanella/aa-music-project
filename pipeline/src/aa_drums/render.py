@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import html
-from collections import defaultdict
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from reportlab.pdfgen import canvas as rl_canvas
 
-from aa_drums.engrave import _duration_table, _split_span
 from aa_drums.models import DRUM_SPECS, DrumPiece, QuantizedHit, QuantizedScore
+from aa_drums.notation import (
+    VoiceEvent,
+    build_voice_events,
+    index_score_hits,
+    staff_step_for_piece,
+)
 
 # Exact A4 portrait geometry in typographic points (72 pt = 1 inch)
 PAGE_W = 595.28
@@ -33,17 +36,6 @@ _SUBTLE = "#9CA3AF"
 _BORDER = "#D1D5DB"
 _PANEL_BG = "#F9FAFB"
 
-# Diatonic step offset relative to E4 (bottom staff line = 0, top staff line F5 = 8)
-_NOTE_INDEX = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
-_E4_ORDINAL = 4 * 7 + _NOTE_INDEX["E"]
-
-
-def staff_step_for_piece(piece: DrumPiece) -> int:
-    """Return PAS half-space step relative to bottom line E4 (= 0, top line F5 = 8)."""
-    spec = DRUM_SPECS[piece]
-    return spec.display_octave * 7 + _NOTE_INDEX[spec.display_step] - _E4_ORDINAL
-
-
 def _step_y(staff_top: float, step: int) -> float:
     return staff_top + (8 - step) * HALF_GAP
 
@@ -54,19 +46,6 @@ def _beam_count(note_type: str) -> int:
     if note_type == "16th":
         return 2
     return 0
-
-
-@dataclass(frozen=True)
-class VoiceEvent:
-    """Single rendered note-chord or rest inside one measure/voice."""
-
-    slot: int
-    duration: int
-    note_type: str
-    dotted: bool
-    pieces: tuple[DrumPiece, ...]
-    is_rest: bool = False
-    is_whole_measure_rest: bool = False
 
 
 class _Painter(Protocol):
@@ -434,74 +413,6 @@ class _PdfPainter:
 
     def close_measure_group(self) -> None:
         pass
-
-
-def _build_voice_events(
-    hits_by_slot: dict[int, list[QuantizedHit]],
-    divisions: int,
-    slots_per_measure: int,
-) -> list[VoiceEvent]:
-    """Convert raw slot hits in one measure/voice into metrically readable note & rest events."""
-    table = _duration_table(divisions)
-    if not hits_by_slot:
-        if slots_per_measure in table:
-            note_type, dotted = table[slots_per_measure]
-            return [
-                VoiceEvent(
-                    slot=0,
-                    duration=slots_per_measure,
-                    note_type=note_type,
-                    dotted=dotted,
-                    pieces=(),
-                    is_rest=True,
-                    is_whole_measure_rest=True,
-                )
-            ]
-        events: list[VoiceEvent] = []
-        pos = 0
-        for dur in _split_span(0, slots_per_measure, divisions, slots_per_measure, is_rest=True):
-            note_type, dotted = table[dur]
-            events.append(VoiceEvent(pos, dur, note_type, dotted, (), is_rest=True))
-            pos += dur
-        return events
-
-    occupied_slots = sorted(hits_by_slot.keys())
-    events = []
-    cursor = 0
-
-    for idx, slot in enumerate(occupied_slots):
-        if slot > cursor:
-            for dur in _split_span(
-                cursor, slot - cursor, divisions, slots_per_measure, is_rest=True
-            ):
-                r_type, r_dot = table[dur]
-                events.append(VoiceEvent(cursor, dur, r_type, r_dot, (), is_rest=True))
-                cursor += dur
-
-        next_slot = occupied_slots[idx + 1] if idx + 1 < len(occupied_slots) else slots_per_measure
-        gap = next_slot - slot
-        note_dur = _split_span(slot, gap, divisions, slots_per_measure, is_rest=False)[0]
-        n_type, n_dot = table[note_dur]
-
-        pieces = tuple(
-            h.piece
-            for h in sorted(
-                hits_by_slot[slot],
-                key=lambda hit: staff_step_for_piece(hit.piece),
-            )
-        )
-        events.append(VoiceEvent(slot, note_dur, n_type, n_dot, pieces, is_rest=False))
-        cursor = slot + note_dur
-
-        if cursor < next_slot:
-            for dur in _split_span(
-                cursor, next_slot - cursor, divisions, slots_per_measure, is_rest=True
-            ):
-                r_type, r_dot = table[dur]
-                events.append(VoiceEvent(cursor, dur, r_type, r_dot, (), is_rest=True))
-                cursor += dur
-
-    return events
 
 
 def _draw_percussion_clef(painter: _Painter, x: float, staff_top: float) -> None:
@@ -967,7 +878,7 @@ def _paint_page(
                 _draw_rest(painter, content_x + usable_w / 2.0, staff_top, whole_rest, voice=1)
             else:
                 if v1_hits:
-                    v1_events = _build_voice_events(v1_hits, divisions, slots_per_measure)
+                    v1_events = build_voice_events(v1_hits, divisions, slots_per_measure)
                     _draw_voice_events(
                         painter,
                         v1_events,
@@ -979,7 +890,7 @@ def _paint_page(
                         slots_per_measure=slots_per_measure,
                     )
                 if v2_hits:
-                    v2_events = _build_voice_events(v2_hits, divisions, slots_per_measure)
+                    v2_events = build_voice_events(v2_hits, divisions, slots_per_measure)
                     _draw_voice_events(
                         painter,
                         v2_events,
@@ -1004,21 +915,9 @@ def _paint_page(
     _draw_page_footer(painter, score.title, page_num, total_pages)
 
 
-def _index_score_hits(
-    score: QuantizedScore,
-) -> dict[tuple[int, int], dict[int, list[QuantizedHit]]]:
-    by_measure_voice: dict[tuple[int, int], dict[int, list[QuantizedHit]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    for hit in score.hits:
-        voice = DRUM_SPECS[hit.piece].voice
-        by_measure_voice[(hit.measure, voice)][hit.slot].append(hit)
-    return by_measure_voice
-
-
 def render_pages_svg(score: QuantizedScore) -> list[str]:
     """Render each A4 page of the drum score as an independent vector SVG string."""
-    by_measure_voice = _index_score_hits(score)
+    by_measure_voice = index_score_hits(score)
     pages = _paginate_measures(len(score.sync_map.measures))
     total_pages = len(pages)
     svgs: list[str] = []
@@ -1063,7 +962,7 @@ def write_sheet_pdf(score: QuantizedScore, path: Path | str) -> Path:
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    by_measure_voice = _index_score_hits(score)
+    by_measure_voice = index_score_hits(score)
     pages = _paginate_measures(len(score.sync_map.measures))
     total_pages = len(pages)
 

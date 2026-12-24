@@ -10,6 +10,7 @@ from aa_drums.models import (
     QuantizedScore,
     SyncMap,
 )
+from aa_drums.validate import enforce_playability
 
 
 def _build_beat_anchors(sync_map: SyncMap) -> np.ndarray:
@@ -109,19 +110,13 @@ def quantize_hits(
         ):
             best_by_key[key] = candidate
 
-    # Physical drumkit cleanup: when a Crash and Hi-Hat collide on the exact same slot,
-    # keep the Crash (the hi-hat detection is typically crash-attack overlap).
-    crash_slots = {
-        (m, s) for (m, s, piece) in best_by_key if piece == DrumPiece.CRASH
-    }
-    for m, s in crash_slots:
-        best_by_key.pop((m, s, DrumPiece.HIHAT_CLOSED), None)
-        best_by_key.pop((m, s, DrumPiece.HIHAT_OPEN), None)
+    # A crash masks the hi-hat at the same instant: that detection is crash-attack overlap.
+    for m, slot, piece in list(best_by_key):
+        if piece == DrumPiece.CRASH:
+            best_by_key.pop((m, slot, DrumPiece.HIHAT_CLOSED), None)
+            best_by_key.pop((m, slot, DrumPiece.HIHAT_OPEN), None)
 
-    quantized_hits = sorted(
-        best_by_key.values(),
-        key=lambda h: (h.measure, h.slot, h.piece.value),
-    )
+    quantized_hits = enforce_playability(list(best_by_key.values()))
 
     return QuantizedScore(
         title=title,

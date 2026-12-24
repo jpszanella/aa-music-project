@@ -1,19 +1,26 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
+import shutil
+import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-import numpy as np
-import soundfile as sf
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from aa_drums.models import DrumPiece, TranscriptionArtifacts
+from aa_drums.audio import check_duration
+from aa_drums.demo import synthesize_demo_song_mp3
+from aa_drums.models import TranscriptionArtifacts
 from aa_drums.pipeline import PipelineConfig, run_pipeline
 from aa_drums.separate import is_htdemucs_available
 from aa_drums.source import download_audio_from_url, validate_media_url
@@ -22,15 +29,34 @@ from aa_drums.source import download_audio_from_url, validate_media_url
 class UrlTranscribeRequest(BaseModel):
     """JSON payload for transcribing audio directly from a URL (e.g. YouTube)."""
 
-    url: str
-    title: str | None = None
+    url: str = Field(..., max_length=2048)
+    title: str | None = Field(default=None, max_length=300)
     skip_separation: bool = False
     subdivision: int = 16
-    bpm_hint: float | None = None
+    bpm_hint: float | None = Field(default=None, ge=0, le=400)
+
 
 _ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif"}
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+_MAX_TITLE_CHARS = 120
+_JOB_TTL_SEC = 24 * 3600
+_MAX_CONCURRENT_JOBS = 2
+LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "testserver"]
+
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+
+_log = logging.getLogger(__name__)
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -40,146 +66,12 @@ _ARTIFACT_FILES: dict[str, tuple[str, str]] = {
     "html": ("sheet.html", "text/html; charset=utf-8"),
     "musicxml": ("sheet.musicxml", "application/vnd.recordare.musicxml+xml"),
     "midi": ("drums.mid", "audio/midi"),
+    "tab": ("drums.txt", "text/plain; charset=utf-8"),
     "sync_map": ("sync_map.json", "application/json"),
     "report": ("report.json", "application/json"),
     "drums": ("drums.wav", "audio/wav"),
     "drumless": ("drumless.wav", "audio/wav"),
 }
-
-
-def _synthesize_demo_song_mp3(out_path: Path, sample_rate: int = 44_100) -> Path:
-    """Synthesize a self-contained 8-bar rock demo (drums + bass) saved as MP3."""
-    from scipy.signal import butter, sosfilt
-
-    rng = np.random.default_rng(7)
-    bpm = 120.0
-    beat_sec = 60.0 / bpm
-    eighth_sec = beat_sec / 2.0
-    bars = 8
-    duration_sec = bars * 4 * beat_sec + 0.6
-    total_samples = int(np.ceil(duration_sec * sample_rate))
-    mix = np.zeros(total_samples, dtype=np.float32)
-
-    def _kick() -> np.ndarray:
-        n = int(0.22 * sample_rate)
-        t = np.arange(n, dtype=np.float32) / sample_rate
-        freq = 48.0 + 87.0 * np.exp(-t * 38.0)
-        phase = 2.0 * np.pi * np.cumsum(freq) / sample_rate
-        return (0.95 * np.sin(phase) * np.exp(-t * 18.0)).astype(np.float32)
-
-    def _snare() -> np.ndarray:
-        n = int(0.18 * sample_rate)
-        t = np.arange(n, dtype=np.float32) / sample_rate
-        body = 0.55 * np.sin(2.0 * np.pi * 195.0 * t) * np.exp(-t * 28.0)
-        noise = rng.standard_normal(n).astype(np.float32)
-        sos = butter(
-            4,
-            [2400.0 / (sample_rate * 0.5), 7200.0 / (sample_rate * 0.5)],
-            btype="bandpass",
-            output="sos",
-        )
-        wires = 0.70 * sosfilt(sos, noise) * np.exp(-t * 22.0)
-        return (body + wires).astype(np.float32)
-
-    def _hat(open_hat: bool = False) -> np.ndarray:
-        n = int((0.30 if open_hat else 0.06) * sample_rate)
-        t = np.arange(n, dtype=np.float32) / sample_rate
-        noise = rng.standard_normal(n).astype(np.float32)
-        cutoff = 7200.0 if open_hat else 7800.0
-        sos = butter(4, cutoff / (sample_rate * 0.5), btype="highpass", output="sos")
-        decay = 8.5 if open_hat else 85.0
-        return (0.44 * sosfilt(sos, noise) * np.exp(-t * decay)).astype(np.float32)
-
-    def _crash() -> np.ndarray:
-        n = int(0.75 * sample_rate)
-        t = np.arange(n, dtype=np.float32) / sample_rate
-        noise = rng.standard_normal(n).astype(np.float32)
-        sos = butter(4, 5200.0 / (sample_rate * 0.5), btype="highpass", output="sos")
-        return (0.85 * sosfilt(sos, noise) * np.exp(-t * 3.2)).astype(np.float32)
-
-    def _tom(freq_hz: float) -> np.ndarray:
-        n = int(0.24 * sample_rate)
-        t = np.arange(n, dtype=np.float32) / sample_rate
-        freq = freq_hz * (1.0 + 0.12 * np.exp(-t * 35.0))
-        phase = 2.0 * np.pi * np.cumsum(freq) / sample_rate
-        return (0.75 * np.sin(phase) * np.exp(-t * 14.0)).astype(np.float32)
-
-    bank = {
-        DrumPiece.KICK: _kick(),
-        DrumPiece.SNARE: _snare(),
-        DrumPiece.HIHAT_CLOSED: _hat(False),
-        DrumPiece.HIHAT_OPEN: _hat(True),
-        DrumPiece.CRASH: _crash(),
-        DrumPiece.TOM_HIGH: _tom(215.0),
-        DrumPiece.TOM_MID: _tom(148.0),
-        DrumPiece.TOM_FLOOR: _tom(98.0),
-    }
-
-    events: list[tuple[float, DrumPiece]] = [(0.0, DrumPiece.CRASH), (8.0, DrumPiece.CRASH)]
-    for bar in range(bars):
-        b0 = bar * 4 * beat_sec
-        if bar in (3, 7):
-            # Groove on beats 1-2 + tom fill on beats 3-4
-            events.extend(
-                [
-                    (b0 + 0.0, DrumPiece.KICK),
-                    (b0 + 0.0, DrumPiece.HIHAT_CLOSED),
-                    (b0 + eighth_sec, DrumPiece.HIHAT_CLOSED),
-                    (b0 + beat_sec, DrumPiece.SNARE),
-                    (b0 + beat_sec, DrumPiece.HIHAT_CLOSED),
-                    (b0 + 1.5 * beat_sec, DrumPiece.HIHAT_CLOSED),
-                    (b0 + 2.0 * beat_sec, DrumPiece.TOM_HIGH),
-                    (b0 + 2.5 * beat_sec, DrumPiece.TOM_HIGH),
-                    (b0 + 3.0 * beat_sec, DrumPiece.TOM_MID),
-                    (b0 + 3.5 * beat_sec, DrumPiece.TOM_FLOOR),
-                ]
-            )
-        else:
-            for e in range(8):
-                piece = (
-                    DrumPiece.HIHAT_OPEN
-                    if (bar in (1, 5) and e == 7)
-                    else DrumPiece.HIHAT_CLOSED
-                )
-                events.append((b0 + e * eighth_sec, piece))
-            events.extend(
-                [
-                    (b0 + 0.0, DrumPiece.KICK),
-                    (b0 + beat_sec, DrumPiece.SNARE),
-                    (b0 + 2.0 * beat_sec, DrumPiece.KICK),
-                    (b0 + 2.5 * beat_sec, DrumPiece.KICK),
-                    (b0 + 3.0 * beat_sec, DrumPiece.SNARE),
-                ]
-            )
-
-    for time_sec, piece in events:
-        sample = bank[piece]
-        start = int(round(time_sec * sample_rate))
-        end = min(total_samples, start + len(sample))
-        if start < total_samples:
-            mix[start:end] += sample[: end - start]
-
-    # Add a subtle harmonic bass/pad progression so full-song separation is exercised realistically
-    t_full = np.arange(total_samples, dtype=np.float32) / sample_rate
-    chord_roots = [110.0, 110.0, 87.31, 98.0]  # A2, A2, F2, G2
-    harmonic = np.zeros(total_samples, dtype=np.float32)
-    for bar in range(bars):
-        b0 = int(bar * 4 * beat_sec * sample_rate)
-        b1 = min(total_samples, int((bar + 1) * 4 * beat_sec * sample_rate))
-        root = chord_roots[bar % len(chord_roots)]
-        t_seg = t_full[b0:b1]
-        harmonic[b0:b1] = 0.14 * np.sin(2.0 * np.pi * root * t_seg) + 0.07 * np.sin(
-            2.0 * np.pi * (root * 1.5) * t_seg
-        )
-    mix = mix + harmonic
-
-    peak = float(np.max(np.abs(mix)))
-    if peak > 0.92:
-        mix = mix * (0.92 / peak)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(out_path), mix, sample_rate, format="MP3")
-    return out_path
 
 
 def _job_response_payload(
@@ -207,6 +99,7 @@ def _job_response_payload(
         "html": f"/api/jobs/{job_id}/files/html",
         "musicxml": f"/api/jobs/{job_id}/files/musicxml?download=1",
         "midi": f"/api/jobs/{job_id}/files/midi?download=1",
+        "tab": f"/api/jobs/{job_id}/files/tab?download=1",
         "original_audio": f"/api/jobs/{job_id}/audio/original" if has_original else None,
         "drums_audio": f"/api/jobs/{job_id}/files/drums" if has_drums else None,
         "drumless_audio": f"/api/jobs/{job_id}/files/drumless" if has_drumless else None,
@@ -233,7 +126,37 @@ def _safe_job_dir(jobs_root: Path, job_id: str) -> Path:
     return job_dir
 
 
-def create_app(jobs_root: Path | str | None = None) -> FastAPI:
+def _clean_title(title: str | None, fallback: str) -> str:
+    """Strip control characters (invalid in XML/SVG) and cap the length."""
+    cleaned = "".join(c for c in (title or "") if c.isprintable()).strip()
+    return cleaned[:_MAX_TITLE_CHARS] or fallback
+
+
+def _remove_expired_jobs(root: Path, ttl_sec: float) -> None:
+    cutoff = time.time() - ttl_sec
+    for job in root.iterdir():
+        if job.is_dir() and _JOB_ID_RE.match(job.name) and job.stat().st_mtime < cutoff:
+            shutil.rmtree(job, ignore_errors=True)
+
+
+async def _save_upload(upload: UploadFile, dest: Path, limit: int) -> None:
+    """Stream an upload to disk, stopping as soon as it exceeds `limit` bytes."""
+    size = 0
+    with dest.open("wb") as out:
+        while chunk := await upload.read(_UPLOAD_CHUNK_BYTES):
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(status_code=413, detail="Arquivo excede o limite de 100 MB.")
+            out.write(chunk)
+    if size == 0:
+        raise HTTPException(status_code=400, detail="O arquivo de áudio está vazio.")
+
+
+def create_app(
+    jobs_root: Path | str | None = None,
+    allowed_hosts: list[str] | None = None,
+    max_upload_bytes: int = _MAX_UPLOAD_BYTES,
+) -> FastAPI:
     """Create the self-contained aa-drums web application."""
     root_dir = Path(jobs_root) if jobs_root is not None else Path("output/web_jobs")
     root_dir.mkdir(parents=True, exist_ok=True)
@@ -243,6 +166,46 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
         description="Transcreva áudios em partituras de bateria prontas (PAS PDF/SVG + player).",
         version="0.1.0",
     )
+
+    slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or LOOPBACK_HOSTS)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next: Callable) -> Response:
+        # Browsers send Origin on cross-site POSTs: refuse pages from other sites.
+        origin = request.headers.get("origin")
+        if (
+            request.method not in ("GET", "HEAD")
+            and origin
+            and urlsplit(origin).netloc != request.headers.get("host")
+        ):
+            response: Response = JSONResponse({"detail": "Origem não permitida."}, status_code=403)
+        else:
+            response = await call_next(request)
+        response.headers.update(_SECURITY_HEADERS)
+        return response
+
+    def new_job() -> tuple[str, Path]:
+        _remove_expired_jobs(root_dir, _JOB_TTL_SEC)
+        job_id = uuid.uuid4().hex[:12]
+        job_dir = root_dir / job_id
+        job_dir.mkdir(parents=True)
+        return job_id, job_dir
+
+    async def process(job_dir: Path, audio_path: Path, cfg: PipelineConfig) -> Any:
+        try:
+            await run_in_threadpool(check_duration, audio_path)
+            return await run_in_threadpool(run_pipeline, audio_path, job_dir, cfg)
+        except ValueError as exc:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            _log.exception("Transcription failed")  # details stay on the server
+            raise HTTPException(
+                status_code=422, detail="Não foi possível processar o áudio."
+            ) from exc
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> HTMLResponse:
@@ -268,36 +231,31 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = root_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
+        async with slots:
+            job_id, job_dir = new_job()
+            try:
+                downloaded = await run_in_threadpool(
+                    download_audio_from_url, clean_url, job_dir, allow_generic=False
+                )
+            except ValueError as exc:
+                shutil.rmtree(job_dir, ignore_errors=True)
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                shutil.rmtree(job_dir, ignore_errors=True)
+                _log.exception("Download failed")
+                raise HTTPException(
+                    status_code=422, detail="Não foi possível baixar o áudio desta URL."
+                ) from exc
 
-        try:
-            downloaded = await run_in_threadpool(download_audio_from_url, clean_url, job_dir)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        resolved_title = (
-            req.title.strip() if req.title and req.title.strip() else downloaded.title
-        )
-        cfg = PipelineConfig(
-            skip_separation=req.skip_separation,
-            separation_backend="auto",
-            save_stems=not req.skip_separation,
-            subdivisions_per_beat=req.subdivision // 4,
-            bpm_hint=req.bpm_hint if (req.bpm_hint and req.bpm_hint > 0) else None,
-            title=resolved_title,
-        )
-
-        try:
-            artifacts = await run_in_threadpool(run_pipeline, downloaded.path, job_dir, cfg)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Não foi possível transcrever o áudio da URL: {exc}",
-            ) from exc
+            cfg = PipelineConfig(
+                skip_separation=req.skip_separation,
+                separation_backend="auto",
+                save_stems=not req.skip_separation,
+                subdivisions_per_beat=req.subdivision // 4,
+                bpm_hint=req.bpm_hint or None,
+                title=_clean_title(req.title, _clean_title(downloaded.title, "Partitura")),
+            )
+            artifacts = await process(job_dir, downloaded.path, cfg)
 
         return _job_response_payload(job_id, job_dir, artifacts)
 
@@ -323,53 +281,34 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
                 ),
             )
 
-        raw_bytes = await file.read()
-        if not raw_bytes:
-            raise HTTPException(status_code=400, detail="O arquivo de áudio está vazio.")
-        if len(raw_bytes) > _MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Arquivo excede o limite de 100 MB.")
+        if bpm_hint is not None and not 0 <= bpm_hint <= 400:
+            raise HTTPException(status_code=422, detail="BPM deve estar entre 0 e 400.")
 
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = root_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-
-        input_path = job_dir / f"input{ext}"
-        input_path.write_bytes(raw_bytes)
-
-        resolved_title = (
-            title.strip()
-            if title and title.strip()
-            else Path(original_name).stem.replace("_", " ").replace("-", " ").strip().title()
-        )
+        fallback = Path(original_name).stem.replace("_", " ").replace("-", " ").strip().title()
         cfg = PipelineConfig(
             skip_separation=skip_separation,
             separation_backend="auto",
             save_stems=not skip_separation,
             subdivisions_per_beat=subdivision // 4,
-            bpm_hint=bpm_hint if (bpm_hint and bpm_hint > 0) else None,
-            title=resolved_title,
+            bpm_hint=bpm_hint or None,
+            title=_clean_title(title, _clean_title(fallback, "Partitura")),
         )
 
-        try:
-            artifacts = await run_in_threadpool(run_pipeline, input_path, job_dir, cfg)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Não foi possível processar o áudio: {exc}",
-            ) from exc
+        async with slots:
+            job_id, job_dir = new_job()
+            input_path = job_dir / f"input{ext}"
+            try:
+                await _save_upload(file, input_path, max_upload_bytes)
+            except HTTPException:
+                shutil.rmtree(job_dir, ignore_errors=True)
+                raise
+            artifacts = await process(job_dir, input_path, cfg)
 
         return _job_response_payload(job_id, job_dir, artifacts)
 
     @app.post("/api/demo")
     async def transcribe_demo() -> dict[str, Any]:
         """Generate a built-in full-mix MP3 demo and run the complete transcription pipeline."""
-        job_id = uuid.uuid4().hex[:12]
-        job_dir = root_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-
-        input_path = job_dir / "input.mp3"
-        await run_in_threadpool(_synthesize_demo_song_mp3, input_path)
-
         cfg = PipelineConfig(
             skip_separation=False,
             separation_backend="auto",
@@ -378,7 +317,11 @@ def create_app(jobs_root: Path | str | None = None) -> FastAPI:
             bpm_hint=120.0,
             title="Demo Rock Groove (MP3)",
         )
-        artifacts = await run_in_threadpool(run_pipeline, input_path, job_dir, cfg)
+        async with slots:
+            job_id, job_dir = new_job()
+            input_path = job_dir / "input.mp3"
+            await run_in_threadpool(synthesize_demo_song_mp3, input_path)
+            artifacts = await process(job_dir, input_path, cfg)
         return _job_response_payload(job_id, job_dir, artifacts)
 
     @app.get("/api/jobs/{job_id}")
