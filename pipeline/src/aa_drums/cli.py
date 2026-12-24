@@ -8,8 +8,10 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from aa_drums.evaluate import evaluate_directory
 from aa_drums.pipeline import PipelineConfig, run_pipeline
 from aa_drums.source import download_audio_from_url, is_url
+from aa_drums.transcribe import SpectralDrumTranscriber
 
 app = typer.Typer(
     name="aa-drums",
@@ -123,12 +125,28 @@ def transcribe(
     table.add_row("Partitura HTML", str(artifacts.html_path))
     table.add_row("MusicXML", str(artifacts.musicxml_path))
     table.add_row("MIDI", str(artifacts.midi_path))
+    table.add_row("Drum tab", str(artifacts.tab_path))
     table.add_row("Sync map", str(artifacts.sync_map_path))
     if artifacts.drums_audio_path:
         table.add_row("Drums stem", str(artifacts.drums_audio_path))
     if artifacts.drumless_audio_path:
         table.add_row("Drumless stem", str(artifacts.drumless_audio_path))
     console.print(table)
+
+
+@app.command()
+def evaluate(
+    folder: Annotated[Path, typer.Argument(help="Folder with name.wav + name.mid pairs.")],
+    min_f1: Annotated[
+        float, typer.Option("--min-f1", help="Fail if the per-instrument F1 is below this.")
+    ] = 0.0,
+) -> None:
+    """Measure transcription accuracy (F1) against annotated recordings."""
+    result = evaluate_directory(folder, SpectralDrumTranscriber())
+    console.print_json(data=result)
+    if result["by_instrument"]["overall"] < min_f1:
+        console.print(f"[red]F1 below the required {min_f1}[/red]")
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -147,9 +165,16 @@ def serve(
     """Start the complete end-user web app (upload MP3/audio -> rendered sheet + PDF + player)."""
     import uvicorn
 
-    from aa_drums.web import create_app
+    from aa_drums.web import LOOPBACK_HOSTS, create_app
 
-    web_app = create_app(jobs_root=jobs_dir)
+    allowed_hosts = None
+    if host not in LOOPBACK_HOSTS:
+        console.print(
+            "[yellow]Aviso:[/yellow] o servidor não tem autenticação. "
+            "Exponha-o apenas em redes de confiança."
+        )
+        allowed_hosts = ["*"]
+    web_app = create_app(jobs_root=jobs_dir, allowed_hosts=allowed_hosts)
     url = f"http://{host}:{port}"
     console.print(f"[bold green]aa-drums studio[/bold green] disponível em [cyan]{url}[/cyan]")
     if open_browser:

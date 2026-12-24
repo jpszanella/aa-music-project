@@ -734,6 +734,7 @@
           <a class="btn btn-outline btn-sm" id="downloadSvgBtn" href="#" download>SVG</a>
           <a class="btn btn-outline btn-sm" id="downloadMidiBtn" href="#" download>MIDI</a>
           <a class="btn btn-outline btn-sm" id="downloadXmlBtn" href="#" download>MusicXML</a>
+          <a class="btn btn-outline btn-sm" id="downloadTabBtn" href="#" download>Drum tab</a>
           <button class="btn btn-dark btn-sm" id="newSongBtn" type="button">Nova música</button>
         </div>
       </div>
@@ -781,6 +782,7 @@
       </div>
 
       <div class="pieces-strip" id="piecesStrip"></div>
+      <div class="pieces-strip hidden" id="reviewNote"></div>
 
       <div class="sheet-stage">
         <div class="sheet-paper" id="sheetContainer"></div>
@@ -1007,6 +1009,16 @@
       document.getElementById("downloadSvgBtn").href = job.urls.svg_download;
       document.getElementById("downloadMidiBtn").href = job.urls.midi;
       document.getElementById("downloadXmlBtn").href = job.urls.musicxml;
+      document.getElementById("downloadTabBtn").href = job.urls.tab;
+
+      // Measures the validator flagged for a manual check
+      const issues = r.validation || [];
+      const reviewNote = document.getElementById("reviewNote");
+      const flagged = [...new Set(issues.map((i) => i.measure).filter(Boolean))];
+      reviewNote.textContent = flagged.length
+        ? `Confira os compassos: ${flagged.join(", ")}`
+        : issues.map((i) => i.message).join(" ");
+      reviewNote.classList.toggle("hidden", !issues.length);
 
       // Piece counts breakdown
       const piecesStrip = document.getElementById("piecesStrip");

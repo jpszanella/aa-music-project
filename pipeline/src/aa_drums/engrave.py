@@ -1,91 +1,12 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from collections import defaultdict
 from pathlib import Path
 
 import mido
 
 from aa_drums.models import DRUM_SPECS, DrumPiece, QuantizedHit, QuantizedScore
-
-# Duration in divisions (where divisions == subdivisions_per_beat) -> (MusicXML type, dotted)
-_DURATION_TYPES_DIV4: dict[int, tuple[str, bool]] = {
-    16: ("whole", False),
-    12: ("half", True),
-    8: ("half", False),
-    6: ("quarter", True),
-    4: ("quarter", False),
-    3: ("eighth", True),
-    2: ("eighth", False),
-    1: ("16th", False),
-}
-
-_DURATION_TYPES_DIV2: dict[int, tuple[str, bool]] = {
-    8: ("whole", False),
-    6: ("half", True),
-    4: ("half", False),
-    3: ("quarter", True),
-    2: ("quarter", False),
-    1: ("eighth", False),
-}
-
-
-def _duration_table(divisions: int) -> dict[int, tuple[str, bool]]:
-    if divisions == 4:
-        return _DURATION_TYPES_DIV4
-    if divisions == 2:
-        return _DURATION_TYPES_DIV2
-    raise ValueError(f"Unsupported MusicXML divisions value: {divisions}")
-
-
-def _split_span(
-    start_slot: int,
-    length: int,
-    divisions: int,
-    slots_per_measure: int,
-    is_rest: bool,
-) -> list[int]:
-    """Split a duration span into metrically readable MusicXML note/rest durations."""
-    table = _duration_table(divisions)
-    result: list[int] = []
-    pos = start_slot
-    remaining = length
-    half_bar = slots_per_measure // 2
-
-    while remaining > 0:
-        chosen = 1
-        # Full empty measure rest
-        if is_rest and pos == 0 and remaining == slots_per_measure and remaining in table:
-            chosen = remaining
-        else:
-            # Determine next metric boundary we should not awkwardly cross
-            if pos % divisions == 0:
-                # On a beat boundary: allow up to half-bar (or end of measure on beat 1/3)
-                if pos == 0:
-                    max_allowed = slots_per_measure
-                elif pos == half_bar:
-                    max_allowed = slots_per_measure - pos
-                else:
-                    max_allowed = divisions
-            else:
-                # Off-beat: stay inside the current beat for clean readability
-                next_beat = ((pos // divisions) + 1) * divisions
-                max_allowed = next_beat - pos
-
-            cap = min(remaining, max_allowed)
-            for cand in sorted(table.keys(), reverse=True):
-                if cand <= cap:
-                    # Avoid dotted rests inside off-beat positions
-                    if is_rest and table[cand][1] and (pos % divisions != 0):
-                        continue
-                    chosen = cand
-                    break
-
-        result.append(chosen)
-        pos += chosen
-        remaining -= chosen
-
-    return result
+from aa_drums.notation import build_voice_events, index_score_hits
 
 
 def _append_note_element(
@@ -151,72 +72,27 @@ def _render_voice_measure(
     divisions: int,
     slots_per_measure: int,
 ) -> None:
-    table = _duration_table(divisions)
-    if not hits_by_slot:
-        # Whole-measure rest for empty voice
-        if slots_per_measure in table:
-            note_type, dotted = table[slots_per_measure]
+    for event in build_voice_events(hits_by_slot, divisions, slots_per_measure):
+        if event.is_rest:
             _append_rest_element(
                 measure_el,
-                duration=slots_per_measure,
-                note_type=note_type,
-                dotted=dotted,
+                duration=event.duration,
+                note_type=event.note_type,
+                dotted=event.dotted,
                 voice=voice,
-                is_whole_measure=True,
+                is_whole_measure=event.is_whole_measure_rest,
             )
-            return
-        for dur in _split_span(0, slots_per_measure, divisions, slots_per_measure, is_rest=True):
-            note_type, dotted = table[dur]
-            _append_rest_element(measure_el, dur, note_type, dotted, voice)
-        return
-
-    occupied_slots = sorted(hits_by_slot.keys())
-    cursor = 0
-
-    for idx, slot in enumerate(occupied_slots):
-        if slot > cursor:
-            rest_spans = _split_span(
-                cursor, slot - cursor, divisions, slots_per_measure, is_rest=True
-            )
-            for dur in rest_spans:
-                note_type, dotted = table[dur]
-                _append_rest_element(measure_el, dur, note_type, dotted, voice)
-            cursor = slot
-
-        next_slot = occupied_slots[idx + 1] if idx + 1 < len(occupied_slots) else slots_per_measure
-        gap = next_slot - slot
-
-        # Pick the primary readable note duration at `slot`; any leftover becomes clean rests
-        note_spans = _split_span(slot, gap, divisions, slots_per_measure, is_rest=False)
-        note_dur = note_spans[0]
-        note_type, dotted = table[note_dur]
-
-        slot_hits = sorted(
-            hits_by_slot[slot],
-            key=lambda h: (DRUM_SPECS[h.piece].display_octave, DRUM_SPECS[h.piece].display_step),
-        )
-        for hit_i, hit in enumerate(slot_hits):
+            continue
+        for i, piece in enumerate(event.pieces):
             _append_note_element(
                 measure_el,
-                piece=hit.piece,
-                duration=note_dur,
-                note_type=note_type,
-                dotted=dotted,
+                piece=piece,
+                duration=event.duration,
+                note_type=event.note_type,
+                dotted=event.dotted,
                 voice=voice,
-                is_chord=hit_i > 0,
+                is_chord=i > 0,
             )
-
-        cursor = slot + note_dur
-
-        # Fill trailing gap before next hit with clean rests
-        if cursor < next_slot:
-            trailing_rests = _split_span(
-                cursor, next_slot - cursor, divisions, slots_per_measure, is_rest=True
-            )
-            for dur in trailing_rests:
-                r_type, r_dot = table[dur]
-                _append_rest_element(measure_el, dur, r_type, r_dot, voice)
-            cursor = next_slot
 
 
 def build_musicxml(score: QuantizedScore) -> str:
@@ -247,13 +123,7 @@ def build_musicxml(score: QuantizedScore) -> str:
         ET.SubElement(mi, "midi-program").text = "1"
         ET.SubElement(mi, "midi-unpitched").text = str(spec.midi_note + 1)
 
-    # Index hits by (measure, voice, slot)
-    by_measure_voice: dict[tuple[int, int], dict[int, list[QuantizedHit]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    for hit in score.hits:
-        voice = DRUM_SPECS[hit.piece].voice
-        by_measure_voice[(hit.measure, voice)][hit.slot].append(hit)
+    by_measure_voice = index_score_hits(score)
 
     part_el = ET.SubElement(root, "part", id="P1")
     for m_sync in score.sync_map.measures:

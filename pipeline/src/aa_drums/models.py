@@ -207,6 +207,7 @@ class TranscriptionArtifacts(BaseModel):
     pdf_path: Path
     svg_path: Path
     html_path: Path
+    tab_path: Path
     report_path: Path
     bpm_avg: float
     measure_count: int
