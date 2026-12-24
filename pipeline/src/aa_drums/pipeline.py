@@ -107,6 +107,7 @@ def run_pipeline(
         subdivisions_per_beat=cfg.subdivisions_per_beat,
         title=title,
     )
+    sync_map = score.sync_map  # may include a pickup measure
 
     sync_map_path = out_dir / "sync_map.json"
     sync_map_path.write_text(sync_map.model_dump_json(indent=2), encoding="utf-8")

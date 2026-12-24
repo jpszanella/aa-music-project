@@ -318,6 +318,15 @@ def write_musicxml(score: QuantizedScore, path: Path | str) -> Path:
     return out_path
 
 
+def _midi_bar_signature(sixteenths: int) -> tuple[int, int]:
+    """Time signature for a short bar lasting `sixteenths` sixteenth notes."""
+    if sixteenths % 4 == 0:
+        return sixteenths // 4, 4
+    if sixteenths % 2 == 0:
+        return sixteenths // 2, 8
+    return sixteenths, 16
+
+
 def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 480) -> Path:
     """Write a General MIDI Channel 10 drum track with tempo map synced to `SyncMap`."""
     out_path = Path(path)
@@ -330,28 +339,61 @@ def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 48
     mid.tracks.append(drum_track)
 
     tempo_track.append(mido.MetaMessage("track_name", name=score.title, time=0))
-    tempo_track.append(
-        mido.MetaMessage(
-            "time_signature",
-            numerator=score.sync_map.beats_per_measure,
-            denominator=score.sync_map.beat_unit,
-            time=0,
+    beats_per_measure = score.sync_map.beats_per_measure
+    ticks_per_measure = beats_per_measure * ticks_per_beat
+    ticks_per_sixteenth = ticks_per_beat // 4
+    measures = score.sync_map.measures
+
+    def signature(tick: int, numerator: int, denominator: int) -> tuple[int, mido.MetaMessage]:
+        msg = mido.MetaMessage("time_signature", numerator=numerator, denominator=denominator)
+        return tick, msg
+
+    def tempo(tick: int, seconds: float, quarters: float) -> tuple[int, mido.MetaMessage]:
+        us = max(1, min(int(round(seconds / quarters * 1_000_000)), 0xFFFFFF))
+        return tick, mido.MetaMessage("set_tempo", tempo=us)
+
+    # MIDI time 0 is audio time 0, so the file must account for where measure 1 begins:
+    # after some lead-in, or before the audio starts (truncated pickup measure).
+    first = measures[0]
+    grid_start = first.beats[0]
+    quarter_sec = (first.end_sec - grid_start) / beats_per_measure
+    meta: list[tuple[int, mido.MetaMessage]] = []
+    offset_ticks = 0  # added to every grid tick
+
+    if grid_start < 0.0:
+        sixteenths = max(1, int(round(first.end_sec / quarter_sec * 4)))
+        offset_ticks = sixteenths * ticks_per_sixteenth - ticks_per_measure
+        meta.append(signature(0, *_midi_bar_signature(sixteenths)))
+        meta.append(tempo(0, first.end_sec, sixteenths / 4))
+        meta.append(
+            signature(ticks_per_measure + offset_ticks, beats_per_measure, score.sync_map.beat_unit)
         )
-    )
+    elif grid_start >= 0.01:
+        sixteenths = max(1, int(round(grid_start / quarter_sec * 4)))
+        offset_ticks = sixteenths * ticks_per_sixteenth
+        short = sixteenths % (beats_per_measure * 4)
+        if short:
+            meta.append(signature(0, *_midi_bar_signature(short)))
+        meta.append(
+            signature(short * ticks_per_sixteenth, beats_per_measure, score.sync_map.beat_unit)
+        )
+        meta.append(tempo(0, grid_start, sixteenths / 4))
+    else:
+        meta.append(signature(0, beats_per_measure, score.sync_map.beat_unit))
 
     # Emit per-measure tempo changes derived from detected measure durations
-    ticks_per_measure = score.sync_map.beats_per_measure * ticks_per_beat
-    last_tempo_tick = 0
-    for m_sync in score.sync_map.measures:
+    for m_sync in measures:
+        if m_sync is first and grid_start < 0.0:
+            continue
         measure_dur = max(0.05, m_sync.end_sec - m_sync.start_sec)
-        sec_per_beat = measure_dur / score.sync_map.beats_per_measure
-        tempo_us = int(round(sec_per_beat * 1_000_000))
-        tempo_us = max(100_000, min(tempo_us, 2_000_000))
+        tick = (m_sync.number - 1) * ticks_per_measure + offset_ticks
+        meta.append(tempo(tick, measure_dur, beats_per_measure))
 
-        abs_tick = (m_sync.number - 1) * ticks_per_measure
-        delta = abs_tick - last_tempo_tick
-        tempo_track.append(mido.MetaMessage("set_tempo", tempo=tempo_us, time=delta))
-        last_tempo_tick = abs_tick
+    last_tick = 0
+    for tick, msg in sorted(meta, key=lambda item: item[0]):
+        msg.time = tick - last_tick
+        tempo_track.append(msg)
+        last_tick = tick
 
     drum_track.append(mido.MetaMessage("track_name", name="Drumset", time=0))
     ticks_per_slot = ticks_per_beat // score.subdivisions_per_beat
@@ -360,7 +402,8 @@ def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 48
     events: list[tuple[int, int, mido.Message]] = []
     for hit in score.hits:
         spec = DRUM_SPECS[hit.piece]
-        abs_tick = ((hit.measure - 1) * score.slots_per_measure + hit.slot) * ticks_per_slot
+        grid_tick = ((hit.measure - 1) * score.slots_per_measure + hit.slot) * ticks_per_slot
+        abs_tick = max(0, grid_tick + offset_ticks)
         vel = max(1, min(127, int(round(hit.velocity * 127))))
         # Sort order: note_off (0) before note_on (1) at same tick
         events.append(
