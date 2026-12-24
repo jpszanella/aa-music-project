@@ -1,0 +1,13 @@
+{
+  "thresholds": {
+    "kick": 0.65,
+    "snare": 0.4,
+    "hihat_closed": 0.45,
+    "hihat_open": 0.2,
+    "tom_high": 0.4,
+    "tom_mid": 0.45,
+    "tom_floor": 0.45,
+    "crash": 0.25,
+    "ride": 0.5
+  }
+}
