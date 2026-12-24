@@ -575,7 +575,9 @@ def _draw_voice_events(
                 painter.circle(cx + 6.6, dot_y, 1.35, fill=_INK)
         note_items.append((ev, cx, ys))
 
-    # Partition note_items into beat-aligned beam groups
+    # Partition note_items into beat-aligned beam groups. A leftover half beat (7/8, 5/8)
+    # is beamed with the beat before it: 7/8 reads as 2+2+3.
+    last_beat = max(0, slots_per_measure // divisions - 1)
     idx = 0
     while idx < len(note_items):
         ev, cx, ys = note_items[idx]
@@ -584,7 +586,7 @@ def _draw_voice_events(
             continue
 
         b_count = _beam_count(ev.note_type)
-        beat_id = ev.slot // divisions
+        beat_id = min(ev.slot // divisions, last_beat)
 
         # Collect consecutive beamable notes in the same beat
         group = [note_items[idx]]
@@ -592,7 +594,7 @@ def _draw_voice_events(
             nxt = idx + 1
             while nxt < len(note_items):
                 n_ev = note_items[nxt][0]
-                if _beam_count(n_ev.note_type) >= 1 and (n_ev.slot // divisions) == beat_id:
+                if _beam_count(n_ev.note_type) >= 1 and min(n_ev.slot // divisions, last_beat) == beat_id:
                     # Break beam if there was a rest gap between the two notes
                     if n_ev.slot == group[-1][0].slot + group[-1][0].duration:
                         group.append(note_items[nxt])
