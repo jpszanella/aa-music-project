@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from aa_drums.models import DrumHit, DrumPiece, QuantizedHit, QuantizedScore, SyncMap
+from aa_drums.models import (
+    DrumHit,
+    DrumPiece,
+    MeasureSync,
+    QuantizedHit,
+    QuantizedScore,
+    SyncMap,
+)
 
 
 def _build_beat_anchors(sync_map: SyncMap) -> np.ndarray:
@@ -17,6 +24,28 @@ def _build_beat_anchors(sync_map: SyncMap) -> np.ndarray:
     return np.asarray(anchors, dtype=np.float64)
 
 
+def _add_pickup_measure(hits: list[DrumHit], sync_map: SyncMap, slot_fraction: float) -> SyncMap:
+    """Prepend one measure when notes are played before the first downbeat (anacrusis).
+
+    The new measure's beats may be negative when the audio starts mid-measure; `start_sec`
+    is clamped to 0 while `beats` keep the true grid.
+    """
+    first = sync_map.measures[0]
+    first_anchor = first.beats[0]
+    beat_dur = (first.end_sec - first_anchor) / len(first.beats)
+    tolerance = slot_fraction * beat_dur
+    if not any(h.time_sec < first_anchor - tolerance for h in hits):
+        return sync_map
+
+    n = sync_map.beats_per_measure
+    beats = [round(first_anchor - (n - i) * beat_dur, 6) for i in range(n)]
+    pickup = MeasureSync(
+        number=1, start_sec=max(0.0, beats[0]), end_sec=first_anchor, beats=beats
+    )
+    shifted = [m.model_copy(update={"number": m.number + 1}) for m in sync_map.measures]
+    return sync_map.model_copy(update={"measures": [pickup, *shifted]})
+
+
 def quantize_hits(
     hits: list[DrumHit],
     sync_map: SyncMap,
@@ -26,11 +55,15 @@ def quantize_hits(
     """Align raw drum hits onto a discrete rhythmic grid relative to real detected beats.
 
     Mapping each hit against the detected beat anchors prevents cumulative tempo drift
-    in human-recorded tracks.
+    in human-recorded tracks. Notes before the first downbeat get a pickup measure, so
+    callers must use the returned `score.sync_map`, which may differ from `sync_map`.
     """
     if subdivisions_per_beat not in (2, 4):
         raise ValueError("subdivisions_per_beat must be 2 (8th) or 4 (16th)")
 
+    if not sync_map.measures:
+        raise ValueError("SyncMap has no measures")
+    sync_map = _add_pickup_measure(hits, sync_map, 0.5 / subdivisions_per_beat)
     anchors = _build_beat_anchors(sync_map)
     beat_indices = np.arange(len(anchors), dtype=np.float64)
     slots_per_measure = sync_map.beats_per_measure * subdivisions_per_beat

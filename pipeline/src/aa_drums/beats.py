@@ -351,16 +351,20 @@ def _extend_beats(
     beat_times: np.ndarray,
     duration_sec: float,
     beat_period: float,
+    beats_per_measure: int,
 ) -> list[float]:
-    """Extrapolate beats forward to cover the full audio duration cleanly."""
+    """Extrapolate beats to cover the full audio duration, keeping index 0 a downbeat."""
     beats = [float(t) for t in beat_times if 0.0 <= t <= duration_sec]
     if not beats:
         n_beats = max(1, int(np.ceil(duration_sec / beat_period)))
         return [round(i * beat_period, 6) for i in range(n_beats)]
 
-    # Backfill leading beats only if there is room for a full beat before the first detected beat
-    while beats[0] - beat_period >= 0.0:
-        beats.insert(0, beats[0] - beat_period)
+    # Backfill whole measures only: adding single beats would shift the downbeat phase.
+    # Anything left before the first measure is handled as a pickup by `quantize_hits`.
+    measure_len = beats_per_measure * beat_period
+    while beats[0] - measure_len >= -beat_period / 8:
+        start = beats[0] - measure_len
+        beats[:0] = [max(0.0, start + i * beat_period) for i in range(beats_per_measure)]
 
     # Extend trailing beats to cover audio tail
     while beats[-1] + beat_period < duration_sec + beat_period * 0.5:
@@ -437,7 +441,12 @@ def track_beats(
     aligned_beats = (
         beat_times[downbeat_offset:] if len(beat_times) > downbeat_offset else beat_times
     )
-    all_beats = _extend_beats(aligned_beats, duration_sec=duration_sec, beat_period=median_period)
+    all_beats = _extend_beats(
+        aligned_beats,
+        duration_sec=duration_sec,
+        beat_period=median_period,
+        beats_per_measure=beats_per_measure,
+    )
 
     # Ensure we have complete measures covering the track
     remainder = len(all_beats) % beats_per_measure
