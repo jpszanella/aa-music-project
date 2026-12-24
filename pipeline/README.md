@@ -72,3 +72,31 @@ Dados: [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) e
 [E-GMD](https://magenta.tensorflow.org/datasets/e-gmd), do Google Magenta, licença
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Os pesos em
 `src/aa_drums/weights/` foram treinados com eles.
+
+## Compassos compostos e mudanças de compasso
+
+```bash
+uv run aa-drums transcribe musica.mp3 --meter 7/8                    # um só compasso
+uv run aa-drums transcribe musica.mp3 --meter "7/8x16,4/4x2,7/8x8"   # mapa; o último se repete
+uv run aa-drums transcribe musica.mp3 --meter auto:7/8,4/4           # detecta entre esses
+uv run aa-drums transcribe musica.mp3 --meter auto                   # detecta (rascunho)
+```
+
+Sem `--meter`, a grade continua sendo 4/4. Denominadores aceitos: 4 e 8. O campo
+`meter_map` do `report.json` mostra o mapa usado, na mesma sintaxe, para corrigir e rodar de novo.
+`--bpm-hint` é sempre em semínimas (colcheia = 164 equivale a `--bpm-hint 82`).
+
+Teste com 56 compassos alternando 7/8 e 4/4, montados com amostras de bateria reais
+(compassos com começo e fórmula corretos):
+
+| Cenário | `auto` | `auto:7/8,4/4` | mapa informado |
+|---|---|---|---|
+| Kits vistos no treino | 55 | 56 | 56 |
+| Kits não vistos, andamento oscilando | 22 | 27 | 56 |
+| Idem, com acompanhamento | 10 | 15 | 55 |
+
+Os parâmetros do detector automático foram ajustados com esse mesmo material, então trate
+esses números como otimistas. Em 12 gravações reais do Groove com um único compasso (3/4, 5/4,
+5/8, 6/8), o `auto` achou o tamanho do compasso em 12; 6/8 aparece como 3/4.
+
+Ainda não são representados: tercinas, fusas, apogiaturas (flams) e acentos.

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import mido
 
-from aa_drums.models import DRUM_SPECS, DrumPiece, QuantizedHit, QuantizedScore
+from aa_drums.models import DRUM_SPECS, DrumPiece, MeasureSync, QuantizedHit, QuantizedScore
 from aa_drums.notation import build_voice_events, index_score_hits
 
 
@@ -98,8 +98,6 @@ def _render_voice_measure(
 def build_musicxml(score: QuantizedScore) -> str:
     """Generate a PAS-standard MusicXML 4.0 document for a quantized drum score."""
     divisions = score.subdivisions_per_beat
-    slots_per_measure = score.slots_per_measure
-
     root = ET.Element("score-partwise", version="4.0")
     work = ET.SubElement(root, "work")
     ET.SubElement(work, "work-title").text = score.title
@@ -126,9 +124,17 @@ def build_musicxml(score: QuantizedScore) -> str:
     by_measure_voice = index_score_hits(score)
 
     part_el = ET.SubElement(root, "part", id="P1")
+    previous_meter = None
     for m_sync in score.sync_map.measures:
         m_num = m_sync.number
         measure_el = ET.SubElement(part_el, "measure", number=str(m_num))
+        slots_per_measure = score.slots_in(m_sync)
+        meter = (m_sync.numerator, m_sync.denominator)
+        if m_num > 1 and meter != previous_meter:
+            time = ET.SubElement(ET.SubElement(measure_el, "attributes"), "time")
+            ET.SubElement(time, "beats").text = str(meter[0])
+            ET.SubElement(time, "beat-type").text = str(meter[1])
+        previous_meter = meter
 
         if m_num == 1:
             attrs = ET.SubElement(measure_el, "attributes")
@@ -136,8 +142,8 @@ def build_musicxml(score: QuantizedScore) -> str:
             key = ET.SubElement(attrs, "key")
             ET.SubElement(key, "fifths").text = "0"
             time = ET.SubElement(attrs, "time")
-            ET.SubElement(time, "beats").text = str(score.sync_map.beats_per_measure)
-            ET.SubElement(time, "beat-type").text = str(score.sync_map.beat_unit)
+            ET.SubElement(time, "beats").text = str(m_sync.numerator)
+            ET.SubElement(time, "beat-type").text = str(m_sync.denominator)
             clef = ET.SubElement(attrs, "clef")
             ET.SubElement(clef, "sign").text = "percussion"
             ET.SubElement(clef, "line").text = "2"
@@ -209,10 +215,12 @@ def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 48
     mid.tracks.append(drum_track)
 
     tempo_track.append(mido.MetaMessage("track_name", name=score.title, time=0))
-    beats_per_measure = score.sync_map.beats_per_measure
-    ticks_per_measure = beats_per_measure * ticks_per_beat
-    ticks_per_sixteenth = ticks_per_beat // 4
     measures = score.sync_map.measures
+    ticks_per_sixteenth = ticks_per_beat // 4
+    ticks_per_slot = ticks_per_beat // score.subdivisions_per_beat
+    slot_starts = [0]
+    for m_sync in measures:
+        slot_starts.append(slot_starts[-1] + score.slots_in(m_sync))
 
     def signature(tick: int, numerator: int, denominator: int) -> tuple[int, mido.MetaMessage]:
         msg = mido.MetaMessage("time_signature", numerator=numerator, denominator=denominator)
@@ -222,42 +230,47 @@ def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 48
         us = max(1, min(int(round(seconds / quarters * 1_000_000)), 0xFFFFFF))
         return tick, mido.MetaMessage("set_tempo", tempo=us)
 
+    def quarters_in(m_sync: MeasureSync) -> float:
+        return m_sync.numerator * 4 / m_sync.denominator
+
     # MIDI time 0 is audio time 0, so the file must account for where measure 1 begins:
     # after some lead-in, or before the audio starts (truncated pickup measure).
     first = measures[0]
     grid_start = first.beats[0]
-    quarter_sec = (first.end_sec - grid_start) / beats_per_measure
+    first_meter = (first.numerator, first.denominator)
+    first_ticks = int(quarters_in(first) * ticks_per_beat)
+    quarter_sec = (first.end_sec - grid_start) / quarters_in(first)
     meta: list[tuple[int, mido.MetaMessage]] = []
     offset_ticks = 0  # added to every grid tick
 
     if grid_start < 0.0:
         sixteenths = max(1, int(round(first.end_sec / quarter_sec * 4)))
-        offset_ticks = sixteenths * ticks_per_sixteenth - ticks_per_measure
+        offset_ticks = sixteenths * ticks_per_sixteenth - first_ticks
         meta.append(signature(0, *_midi_bar_signature(sixteenths)))
         meta.append(tempo(0, first.end_sec, sixteenths / 4))
-        meta.append(
-            signature(ticks_per_measure + offset_ticks, beats_per_measure, score.sync_map.beat_unit)
-        )
+        meta.append(signature(first_ticks + offset_ticks, *first_meter))
     elif grid_start >= 0.01:
         sixteenths = max(1, int(round(grid_start / quarter_sec * 4)))
         offset_ticks = sixteenths * ticks_per_sixteenth
-        short = sixteenths % (beats_per_measure * 4)
+        short = sixteenths % (first_ticks // ticks_per_sixteenth)
         if short:
             meta.append(signature(0, *_midi_bar_signature(short)))
-        meta.append(
-            signature(short * ticks_per_sixteenth, beats_per_measure, score.sync_map.beat_unit)
-        )
+        meta.append(signature(short * ticks_per_sixteenth, *first_meter))
         meta.append(tempo(0, grid_start, sixteenths / 4))
     else:
-        meta.append(signature(0, beats_per_measure, score.sync_map.beat_unit))
+        meta.append(signature(0, *first_meter))
 
-    # Emit per-measure tempo changes derived from detected measure durations
-    for m_sync in measures:
+    # Emit per-measure tempo (and meter) changes derived from the detected measures
+    previous = first_meter
+    for i, m_sync in enumerate(measures):
+        tick = slot_starts[i] * ticks_per_slot + offset_ticks
+        meter = (m_sync.numerator, m_sync.denominator)
+        if meter != previous:
+            meta.append(signature(tick, *meter))
+            previous = meter
         if m_sync is first and grid_start < 0.0:
             continue
-        measure_dur = max(0.05, m_sync.end_sec - m_sync.start_sec)
-        tick = (m_sync.number - 1) * ticks_per_measure + offset_ticks
-        meta.append(tempo(tick, measure_dur, beats_per_measure))
+        meta.append(tempo(tick, max(0.05, m_sync.end_sec - m_sync.start_sec), quarters_in(m_sync)))
 
     last_tick = 0
     for tick, msg in sorted(meta, key=lambda item: item[0]):
@@ -266,13 +279,12 @@ def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 48
         last_tick = tick
 
     drum_track.append(mido.MetaMessage("track_name", name="Drumset", time=0))
-    ticks_per_slot = ticks_per_beat // score.subdivisions_per_beat
     note_len_ticks = max(30, ticks_per_slot // 2)
 
     events: list[tuple[int, int, mido.Message]] = []
     for hit in score.hits:
         spec = DRUM_SPECS[hit.piece]
-        grid_tick = ((hit.measure - 1) * score.slots_per_measure + hit.slot) * ticks_per_slot
+        grid_tick = (slot_starts[hit.measure - 1] + hit.slot) * ticks_per_slot
         abs_tick = max(0, grid_tick + offset_ticks)
         vel = max(1, min(127, int(round(hit.velocity * 127))))
         # Sort order: note_off (0) before note_on (1) at same tick

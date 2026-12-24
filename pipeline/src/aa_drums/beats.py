@@ -5,7 +5,8 @@ import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
 from aa_drums.audio import DEFAULT_SAMPLE_RATE, to_mono
-from aa_drums.models import MeasureSync, SyncMap
+from aa_drums.meter import build_meter_map
+from aa_drums.models import DrumPiece, MeasureSync, SyncMap
 
 
 def _band_envelope(
@@ -465,16 +466,38 @@ def track_beats(
     beat_unit: int = 4,
     bpm_hint: float | None = None,
     activations: tuple[np.ndarray, np.ndarray, float] | None = None,
+    meter: str | None = None,
+    drum_curves: tuple[np.ndarray, float] | None = None,
 ) -> SyncMap:
     """Detect beats and downbeats to build a drift-free `SyncMap`.
 
     `activations` is `(beat, downbeat, frames_per_sec)` from the neural model. Without it, or
     when it shows no pulse, tempo and downbeat come from spectral heuristics.
+
+    `meter` ("auto" or e.g. "7/8x16,4/4x2") handles odd and changing time signatures; it uses
+    `drum_curves`, the model's `((frames, 9), frames_per_sec)`, or onset envelopes without it.
     """
     mono = to_mono(audio)
     duration_sec = float(len(mono) / sample_rate)
     if duration_sec <= 0.0:
         raise ValueError("Audio is empty")
+
+    if meter:
+        if drum_curves is not None:
+            curves, fps = drum_curves
+            columns = list(DrumPiece)
+            accents = (columns.index(DrumPiece.KICK), columns.index(DrumPiece.CRASH))
+        else:
+            hop, pad = 512, 8
+            # Leading silence, or an attack on the very first sample would not register.
+            padded = np.concatenate([np.zeros(pad * hop, dtype=mono.dtype), mono])
+            bands = ((35.0, 125.0), (1800.0, 6500.0), (5500.0, 16000.0))
+            curves = np.stack(
+                [_band_envelope(padded, sample_rate, hop, low, high) for low, high in bands],
+                axis=1,
+            )[pad:]
+            fps, accents = sample_rate / hop, (0,)  # kick: hi-hats blur the high band
+        return build_meter_map(curves, fps, meter, accents, pulse_bpm=bpm_hint)
 
     learned = None
     if activations is not None:

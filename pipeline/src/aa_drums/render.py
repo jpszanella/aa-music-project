@@ -575,7 +575,9 @@ def _draw_voice_events(
                 painter.circle(cx + 6.6, dot_y, 1.35, fill=_INK)
         note_items.append((ev, cx, ys))
 
-    # Partition note_items into beat-aligned beam groups
+    # Partition note_items into beat-aligned beam groups. A leftover half beat (7/8, 5/8)
+    # is beamed with the beat before it: 7/8 reads as 2+2+3.
+    last_beat = max(0, slots_per_measure // divisions - 1)
     idx = 0
     while idx < len(note_items):
         ev, cx, ys = note_items[idx]
@@ -584,7 +586,7 @@ def _draw_voice_events(
             continue
 
         b_count = _beam_count(ev.note_type)
-        beat_id = ev.slot // divisions
+        beat_id = min(ev.slot // divisions, last_beat)
 
         # Collect consecutive beamable notes in the same beat
         group = [note_items[idx]]
@@ -592,7 +594,8 @@ def _draw_voice_events(
             nxt = idx + 1
             while nxt < len(note_items):
                 n_ev = note_items[nxt][0]
-                if _beam_count(n_ev.note_type) >= 1 and (n_ev.slot // divisions) == beat_id:
+                same_beat = min(n_ev.slot // divisions, last_beat) == beat_id
+                if _beam_count(n_ev.note_type) >= 1 and same_beat:
                     # Break beam if there was a rest gap between the two notes
                     if n_ev.slot == group[-1][0].slot + group[-1][0].duration:
                         group.append(note_items[nxt])
@@ -781,7 +784,8 @@ def _paint_page(
     by_measure_voice: dict[tuple[int, int], dict[int, list[QuantizedHit]]],
 ) -> None:
     divisions = score.subdivisions_per_beat
-    slots_per_measure = score.slots_per_measure
+    measures = score.sync_map.measures
+    meters = [(m.numerator, m.denominator) for m in measures]
     total_measures = len(score.sync_map.measures)
 
     if page_num == 1:
@@ -805,7 +809,8 @@ def _paint_page(
         n_m = len(measure_nums)
 
         # Left clef/meter header width
-        has_time_sig = measure_nums[0] == 1
+        first = measure_nums[0] - 1
+        has_time_sig = first == 0 or meters[first] != meters[first - 1]
         prefix_w = 40.0 if has_time_sig else 22.0
         # Keep final partial system proportional instead of stretching 1 bar across page
         effective_cols = max(n_m, MEASURES_PER_SYSTEM) if n_m < MEASURES_PER_SYSTEM else n_m
@@ -829,14 +834,14 @@ def _paint_page(
                 painter,
                 MARGIN_X + 27.0,
                 staff_top,
-                score.sync_map.beats_per_measure,
-                score.sync_map.beat_unit,
+                *meters[first],
             )
 
         # Draw each measure in the system
         for m_i, m_num in enumerate(measure_nums):
             mx = MARGIN_X + prefix_w + m_i * measure_w
             is_last_measure = m_num == total_measures
+            slots_per_measure = score.slots_in(measures[m_num - 1])
 
             painter.open_measure_group(
                 measure_num=m_num,
@@ -860,6 +865,9 @@ def _paint_page(
             v2_hits = by_measure_voice.get((m_num, 2), {})
 
             pad_l = 8.0
+            if m_i > 0 and meters[m_num - 1] != meters[m_num - 2]:
+                _draw_time_signature(painter, mx + 8.0, staff_top, *meters[m_num - 1])
+                pad_l = 20.0
             pad_r = 9.0 if is_last_measure else 6.0
             usable_w = max(24.0, measure_w - pad_l - pad_r)
             content_x = mx + pad_l

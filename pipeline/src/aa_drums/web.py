@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from aa_drums.audio import check_duration
 from aa_drums.demo import synthesize_demo_song_mp3
+from aa_drums.meter import check_meter
 from aa_drums.models import TranscriptionArtifacts
 from aa_drums.pipeline import PipelineConfig, run_pipeline
 from aa_drums.separate import is_htdemucs_available
@@ -34,6 +35,7 @@ class UrlTranscribeRequest(BaseModel):
     skip_separation: bool = False
     subdivision: int = 16
     bpm_hint: float | None = Field(default=None, ge=0, le=400)
+    meter: str | None = Field(default=None, max_length=200)
 
 
 _ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif"}
@@ -130,6 +132,16 @@ def _clean_title(title: str | None, fallback: str) -> str:
     """Strip control characters (invalid in XML/SVG) and cap the length."""
     cleaned = "".join(c for c in (title or "") if c.isprintable()).strip()
     return cleaned[:_MAX_TITLE_CHARS] or fallback
+
+
+def _clean_meter(meter: str | None) -> str | None:
+    meter = (meter or "").strip().lower()
+    if meter:
+        try:
+            check_meter(meter)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return meter or None
 
 
 def _remove_expired_jobs(root: Path, ttl_sec: float) -> None:
@@ -231,6 +243,7 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        meter = _clean_meter(req.meter)
         async with slots:
             job_id, job_dir = new_job()
             try:
@@ -254,6 +267,7 @@ def create_app(
                 subdivisions_per_beat=req.subdivision // 4,
                 bpm_hint=req.bpm_hint or None,
                 title=_clean_title(req.title, _clean_title(downloaded.title, "Partitura")),
+                meter=meter,
             )
             artifacts = await process(job_dir, downloaded.path, cfg)
 
@@ -266,6 +280,7 @@ def create_app(
         skip_separation: bool = Form(default=False),
         subdivision: int = Form(default=16),
         bpm_hint: float | None = Form(default=None),
+        meter: str | None = Form(default=None, max_length=200),
     ) -> dict[str, Any]:
         if subdivision not in (8, 16):
             raise HTTPException(status_code=422, detail="Subdivisão deve ser 8 ou 16.")
@@ -292,6 +307,7 @@ def create_app(
             subdivisions_per_beat=subdivision // 4,
             bpm_hint=bpm_hint or None,
             title=_clean_title(title, _clean_title(fallback, "Partitura")),
+            meter=_clean_meter(meter),
         )
 
         async with slots:
