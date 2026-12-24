@@ -4,11 +4,14 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from aa_drums.audio import DEFAULT_SAMPLE_RATE, load_audio, save_audio
 from aa_drums.beats import track_beats
 from aa_drums.engrave import write_midi, write_musicxml
+from aa_drums.features import FRAMES_PER_SEC
 from aa_drums.models import TranscriptionArtifacts
+from aa_drums.neural import NeuralDrumTranscriber
 from aa_drums.quantize import quantize_hits
 from aa_drums.render import write_sheet_html, write_sheet_pdf, write_sheet_svg
 from aa_drums.separate import SeparationBackend, separate_drums
@@ -32,6 +35,7 @@ class PipelineConfig:
     subdivisions_per_beat: int = 4
     bpm_hint: float | None = None
     title: str | None = None
+    engine: Literal["auto", "neural", "spectral"] = "auto"
 
 
 def run_pipeline(
@@ -92,16 +96,31 @@ def run_pipeline(
         beat_source = drums_audio
     else:
         beat_source = audio
+    active_transcriber = transcriber
+    if active_transcriber is None:
+        # The model was trained on drums alone. With other instruments bleeding through the
+        # crude HPSS separation it scores below the spectral rules, so `auto` avoids it there.
+        neural = cfg.engine == "neural" or (cfg.engine == "auto" and separation_engine != "hpss")
+        active_transcriber = NeuralDrumTranscriber() if neural else SpectralDrumTranscriber()
+
+    activations = None
+    if isinstance(active_transcriber, NeuralDrumTranscriber):
+        # When forced on a mix without HTDemucs, the full mix beats the HPSS residue.
+        model_audio = drums_audio if separation_engine != "hpss" else audio
+        acts = active_transcriber.activations(model_audio, sample_rate=sr)
+        activations = (acts.beat, acts.downbeat, FRAMES_PER_SEC)
+        raw_hits = active_transcriber.decode(acts)
+    else:
+        raw_hits = active_transcriber.transcribe(drums_audio, sample_rate=sr)
+
     sync_map = track_beats(
         audio=beat_source,
         sample_rate=sr,
         beats_per_measure=cfg.beats_per_measure,
         beat_unit=cfg.beat_unit,
         bpm_hint=cfg.bpm_hint,
+        activations=activations,
     )
-
-    active_transcriber = transcriber or SpectralDrumTranscriber()
-    raw_hits = active_transcriber.transcribe(drums_audio, sample_rate=sr)
 
     score = quantize_hits(
         hits=raw_hits,
@@ -129,6 +148,7 @@ def run_pipeline(
         "title": title,
         "input_file": str(in_path),
         "separation_engine": separation_engine,
+        "transcription_engine": type(active_transcriber).__name__,
         "bpm_avg": sync_map.bpm_avg,
         "time_signature": sync_map.time_signature,
         "duration_sec": sync_map.duration_sec,

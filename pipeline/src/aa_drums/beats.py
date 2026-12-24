@@ -373,19 +373,10 @@ def _extend_beats(
     return beats
 
 
-def track_beats(
-    audio: np.ndarray,
-    sample_rate: int = DEFAULT_SAMPLE_RATE,
-    beats_per_measure: int = 4,
-    beat_unit: int = 4,
-    bpm_hint: float | None = None,
-) -> SyncMap:
-    """Detect beats and downbeats to build a drift-free `SyncMap`."""
-    mono = to_mono(audio)
-    duration_sec = float(len(mono) / sample_rate)
-    if duration_sec <= 0.0:
-        raise ValueError("Audio is empty")
-
+def _beats_from_spectrum(
+    mono: np.ndarray, sample_rate: int, bpm_hint: float | None
+) -> tuple[float, np.ndarray, dict]:
+    """Heuristic tempo and beats, plus the onset envelopes used to find the downbeat."""
     hop_length = 512
     full_env = librosa.onset.onset_strength(y=mono, sr=sample_rate, hop_length=hop_length)
     p99 = float(np.percentile(full_env, 99.0)) if full_env.size else 0.0
@@ -413,6 +404,85 @@ def track_beats(
         sample_rate=sample_rate,
         hop_length=hop_length,
     )
+    envelopes = {
+        "kick_env": kick_env,
+        "snare_env": snare_env,
+        "high_env": high_env,
+        "hop_length": hop_length,
+    }
+    return tempo_val, beat_times, envelopes
+
+
+def _beats_from_activations(
+    beat: np.ndarray,
+    downbeat: np.ndarray,
+    frames_per_sec: float,
+    beats_per_measure: int,
+    bpm_hint: float | None,
+) -> tuple[float, np.ndarray, int] | None:
+    """Tempo, beat times and downbeat index from the model's per-frame probabilities.
+
+    Returns None when the model hears no clear pulse, so the caller can fall back.
+    """
+    if beat.size < int(2 * frames_per_sec) or int(np.sum(beat > 0.2)) < 4:
+        return None
+    centred = beat - beat.mean()
+    size = 1 << int(np.ceil(np.log2(2 * centred.size)))
+    autocorr = np.fft.irfft(np.abs(np.fft.rfft(centred, size)) ** 2)[: centred.size]
+
+    lags = np.arange(int(frames_per_sec * 60 / 220), int(frames_per_sec * 60 / 45) + 1)
+    lags = lags[lags < centred.size - 1]
+    if lags.size == 0:
+        return None
+    tempi = 60.0 * frames_per_sec / lags
+    centre, width = (bpm_hint, 0.15) if bpm_hint else (110.0, 0.9)
+    weight = np.exp(-0.5 * (np.log2(tempi / centre) / width) ** 2)
+    lag = lags[int(np.argmax(autocorr[lags] * weight))]
+    tempo = 60.0 * frames_per_sec / lag
+
+    hop = int(round(DEFAULT_SAMPLE_RATE / frames_per_sec))
+    _, frames = librosa.beat.beat_track(
+        onset_envelope=beat.astype(np.float32),
+        sr=DEFAULT_SAMPLE_RATE,
+        hop_length=hop,
+        bpm=tempo,
+        tightness=100.0,
+        trim=False,
+    )
+    if len(frames) < beats_per_measure:
+        return None
+    strength = [float(downbeat[max(0, f - 4) : f + 5].max()) for f in frames]
+    offset = int(
+        np.argmax([np.mean(strength[p::beats_per_measure]) for p in range(beats_per_measure)])
+    )
+    return tempo, frames / frames_per_sec, offset
+
+
+def track_beats(
+    audio: np.ndarray,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    beats_per_measure: int = 4,
+    beat_unit: int = 4,
+    bpm_hint: float | None = None,
+    activations: tuple[np.ndarray, np.ndarray, float] | None = None,
+) -> SyncMap:
+    """Detect beats and downbeats to build a drift-free `SyncMap`.
+
+    `activations` is `(beat, downbeat, frames_per_sec)` from the neural model. Without it, or
+    when it shows no pulse, tempo and downbeat come from spectral heuristics.
+    """
+    mono = to_mono(audio)
+    duration_sec = float(len(mono) / sample_rate)
+    if duration_sec <= 0.0:
+        raise ValueError("Audio is empty")
+
+    learned = None
+    if activations is not None:
+        learned = _beats_from_activations(*activations, beats_per_measure, bpm_hint)
+    if learned is None:
+        tempo_val, beat_times, envelopes = _beats_from_spectrum(mono, sample_rate, bpm_hint)
+    else:
+        tempo_val, beat_times, downbeat_offset = learned
 
     if len(beat_times) >= 2:
         diffs = np.diff(beat_times)
@@ -426,16 +496,14 @@ def track_beats(
         bpm_avg = tempo_val
         median_period = 60.0 / bpm_avg
 
-    downbeat_offset = _estimate_downbeat_offset(
-        mono=mono,
-        sample_rate=sample_rate,
-        beat_times=beat_times,
-        beats_per_measure=beats_per_measure,
-        kick_env=kick_env,
-        snare_env=snare_env,
-        high_env=high_env,
-        hop_length=hop_length,
-    )
+    if learned is None:
+        downbeat_offset = _estimate_downbeat_offset(
+            mono=mono,
+            sample_rate=sample_rate,
+            beat_times=beat_times,
+            beats_per_measure=beats_per_measure,
+            **envelopes,
+        )
 
     # Align beat sequence so index 0 is a downbeat
     aligned_beats = (

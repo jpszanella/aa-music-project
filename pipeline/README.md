@@ -35,3 +35,40 @@ uv run aa-drums transcribe path/to/drums.wav --skip-separation -o output/drums
 uv run pytest
 uv run ruff check .
 ```
+
+## Motor de transcrição
+
+`--engine auto` (padrão) usa o modelo neural quando a entrada é bateria isolada
+(`--skip-separation`) ou o stem do HTDemucs. Só com a separação HPSS, usa as regras espectrais,
+que se saem melhor com outros instrumentos vazando. Force com `--engine neural|spectral`.
+
+F1 por instrumento (0 a 1, tolerância de 50 ms) em gravações que o modelo não viu:
+
+| Conjunto de teste | Espectral | Neural |
+|---|---|---|
+| Groove (45 faixas, bateria isolada) | 0,69 | 0,95 |
+| E-GMD (45 faixas, kits variados) | 0,60 | 0,78 |
+
+Com acompanhamento sintético somado à bateria, sem HTDemucs, o neural fica em 0,40 a 0,49 e o
+espectral em 0,57 a 0,63. O caminho com HTDemucs ainda não foi medido, nem gravações acústicas.
+
+```bash
+uv run python training/fetch_data.py gmd test /tmp/gmd-test --max-hours 0.5
+uv run aa-drums evaluate /tmp/gmd-test --engine neural
+```
+
+## Treino do modelo
+
+CRNN exportada para ONNX (1,5 MB), 2100 passos em 4 CPUs (75 minutos), com cerca de 12 h de
+áudio. Precisa de `torch` e `onnx`, fora das dependências do projeto.
+
+```bash
+uv run python training/prepare.py PASTA_DE_PARES dados.npz
+python training/train.py drums.onnx validacao.npz dados.npz
+uv run python training/tune.py drums.onnx PASTA_DE_VALIDACAO
+```
+
+Dados: [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) e
+[E-GMD](https://magenta.tensorflow.org/datasets/e-gmd), do Google Magenta, licença
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Os pesos em
+`src/aa_drums/weights/` foram treinados com eles.

@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.table import Table
 
 from aa_drums.evaluate import evaluate_directory
+from aa_drums.neural import NeuralDrumTranscriber
 from aa_drums.pipeline import PipelineConfig, run_pipeline
 from aa_drums.source import download_audio_from_url, is_url
 from aa_drums.transcribe import SpectralDrumTranscriber
@@ -65,6 +66,13 @@ def transcribe(
         float | None,
         typer.Option("--bpm-hint", help="Optional approximate BPM to guide beat tracking."),
     ] = None,
+    engine: Annotated[
+        Literal["auto", "neural", "spectral"],
+        typer.Option(
+            "--engine",
+            help="auto uses the neural model on isolated drums or HTDemucs stems.",
+        ),
+    ] = "auto",
     device: Annotated[
         str,
         typer.Option("--device", help="PyTorch device for HTDemucs: auto, cpu, cuda, mps."),
@@ -104,6 +112,7 @@ def transcribe(
         subdivisions_per_beat=subdivision // 4,
         bpm_hint=bpm_hint,
         title=resolved_title,
+        engine=engine,
     )
 
     with console.status(f"[bold]Processing {audio_file.name}...[/bold]"):
@@ -137,12 +146,16 @@ def transcribe(
 @app.command()
 def evaluate(
     folder: Annotated[Path, typer.Argument(help="Folder with name.wav + name.mid pairs.")],
+    engine: Annotated[
+        Literal["neural", "spectral"], typer.Option("--engine", help="Engine to measure.")
+    ] = "neural",
     min_f1: Annotated[
         float, typer.Option("--min-f1", help="Fail if the per-instrument F1 is below this.")
     ] = 0.0,
 ) -> None:
     """Measure transcription accuracy (F1) against annotated recordings."""
-    result = evaluate_directory(folder, SpectralDrumTranscriber())
+    transcriber = NeuralDrumTranscriber() if engine == "neural" else SpectralDrumTranscriber()
+    result = evaluate_directory(folder, transcriber)
     console.print_json(data=result)
     if result["by_instrument"]["overall"] < min_f1:
         console.print(f"[red]F1 below the required {min_f1}[/red]")
