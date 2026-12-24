@@ -694,6 +694,10 @@
               <label for="bpmInput">BPM aproximado (opcional)</label>
               <input type="number" id="bpmInput" min="40" max="240" step="1" placeholder="Detecção automática" />
             </div>
+            <div class="field">
+              <label for="meterInput">Compasso (vazio = 4/4)</label>
+              <input type="text" id="meterInput" maxlength="200" placeholder="7/8x16,4/4x2 ou auto:7/8,4/4" />
+            </div>
           </div>
 
           <div class="error-banner" id="errorBanner"></div>
@@ -830,6 +834,7 @@
     const modeSelect = document.getElementById("modeSelect");
     const subdivisionSelect = document.getElementById("subdivisionSelect");
     const bpmInput = document.getElementById("bpmInput");
+    const meterInput = document.getElementById("meterInput");
     const errorBanner = document.getElementById("errorBanner");
     const audioPlayer = document.getElementById("audioPlayer");
     const scrubber = document.getElementById("scrubber");
@@ -936,6 +941,7 @@
               skip_separation: modeSelect.value === "isolated",
               subdivision: Number(subdivisionSelect.value),
               bpm_hint: bpmInput.value.trim() ? Number(bpmInput.value.trim()) : null,
+              meter: meterInput.value.trim() || null,
             }),
           });
           const data = await res.json();
@@ -959,6 +965,7 @@
       form.append("skip_separation", modeSelect.value === "isolated" ? "true" : "false");
       form.append("subdivision", subdivisionSelect.value);
       if (bpmInput.value.trim()) form.append("bpm_hint", bpmInput.value.trim());
+      if (meterInput.value.trim()) form.append("meter", meterInput.value.trim());
 
       processingText.textContent =
         "Separando bateria, detectando andamento e diagramando a partitura completa no padrão PAS.";
@@ -1018,7 +1025,10 @@
       reviewNote.textContent = flagged.length
         ? `Confira os compassos: ${flagged.join(", ")}`
         : issues.map((i) => i.message).join(" ");
-      reviewNote.classList.toggle("hidden", !issues.length);
+      if (meterInput.value.trim()) {
+        reviewNote.textContent = `Mapa de compassos: ${r.meter_map}. ` + reviewNote.textContent;
+      }
+      reviewNote.classList.toggle("hidden", !issues.length && !meterInput.value.trim());
 
       // Piece counts breakdown
       const piecesStrip = document.getElementById("piecesStrip");

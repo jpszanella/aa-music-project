@@ -34,14 +34,20 @@ def _add_pickup_measure(hits: list[DrumHit], sync_map: SyncMap, slot_fraction: f
     first = sync_map.measures[0]
     first_anchor = first.beats[0]
     beat_dur = (first.end_sec - first_anchor) / len(first.beats)
-    tolerance = slot_fraction * beat_dur
+    quarter = beat_dur * first.denominator / 4
+    tolerance = slot_fraction * quarter
     if not any(h.time_sec < first_anchor - tolerance for h in hits):
         return sync_map
 
-    n = sync_map.beats_per_measure
+    n = first.numerator
     beats = [round(first_anchor - (n - i) * beat_dur, 6) for i in range(n)]
     pickup = MeasureSync(
-        number=1, start_sec=max(0.0, beats[0]), end_sec=first_anchor, beats=beats
+        number=1,
+        start_sec=max(0.0, beats[0]),
+        end_sec=first_anchor,
+        beats=beats,
+        numerator=first.numerator,
+        denominator=first.denominator,
     )
     shifted = [m.model_copy(update={"number": m.number + 1}) for m in sync_map.measures]
     return sync_map.model_copy(update={"measures": [pickup, *shifted]})
@@ -66,16 +72,22 @@ def quantize_hits(
         raise ValueError("SyncMap has no measures")
     sync_map = _add_pickup_measure(hits, sync_map, 0.5 / subdivisions_per_beat)
     anchors = _build_beat_anchors(sync_map)
-    beat_indices = np.arange(len(anchors), dtype=np.float64)
-    slots_per_measure = sync_map.beats_per_measure * subdivisions_per_beat
-    total_slots = len(sync_map.measures) * slots_per_measure
+    # Grid position (in slots) of every anchor: a written beat spans 4/denominator quarters.
+    steps = [
+        4 * subdivisions_per_beat / m.denominator for m in sync_map.measures for _ in m.beats
+    ]
+    positions = np.concatenate([[0.0], np.cumsum(steps)])
+    measure_starts = np.concatenate(
+        [[0], np.cumsum([m.numerator * 4 * subdivisions_per_beat // m.denominator
+                         for m in sync_map.measures])]
+    )
+    total_slots = int(measure_starts[-1])
 
     best_by_key: dict[tuple[int, int, DrumPiece], QuantizedHit] = {}
 
     first_anchor = float(anchors[0])
     last_anchor = float(anchors[-1])
-    first_beat_dur = float(anchors[1] - anchors[0]) if len(anchors) > 1 else 60.0 / sync_map.bpm_avg
-    slot_tolerance = 0.5 * (first_beat_dur / subdivisions_per_beat)
+    slot_tolerance = 0.5 * float(anchors[1] - anchors[0]) / steps[0]
 
     for hit in hits:
         t = hit.time_sec
@@ -83,16 +95,15 @@ def quantize_hits(
             continue
 
         clamped_t = float(np.clip(t, first_anchor, last_anchor))
-        beat_pos = float(np.interp(clamped_t, anchors, beat_indices))
-        global_slot = int(round(beat_pos * subdivisions_per_beat))
+        global_slot = int(round(float(np.interp(clamped_t, anchors, positions))))
 
         if global_slot < 0:
             global_slot = 0
         if global_slot >= total_slots:
             continue
 
-        measure_num = (global_slot // slots_per_measure) + 1
-        slot_in_measure = global_slot % slots_per_measure
+        measure_num = int(np.searchsorted(measure_starts, global_slot, side="right"))
+        slot_in_measure = global_slot - int(measure_starts[measure_num - 1])
 
         key = (measure_num, slot_in_measure, hit.piece)
         candidate = QuantizedHit(

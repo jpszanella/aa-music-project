@@ -64,7 +64,7 @@ def validate_score(score: QuantizedScore) -> list[Issue]:
     for i, m in enumerate(measures):
         if m.number != i + 1:
             issues.append(Issue("error", "numbering", "Numeração fora de ordem.", m.number))
-        if len(m.beats) != sync.beats_per_measure:
+        if len(m.beats) != m.numerator:
             issues.append(Issue("error", "beat_count", "Número de tempos errado.", m.number))
         if any(b >= c for b, c in zip(m.beats, m.beats[1:], strict=False)):
             issues.append(Issue("error", "beat_order", "Tempos fora de ordem.", m.number))
@@ -74,7 +74,7 @@ def validate_score(score: QuantizedScore) -> list[Issue]:
     seen: Counter = Counter()
     slot_hits: dict[tuple[int, int], set[DrumPiece]] = defaultdict(set)
     for hit in score.hits:
-        if hit.measure > len(measures) or hit.slot >= score.slots_per_measure:
+        if hit.measure > len(measures) or hit.slot >= score.slots_in(measures[hit.measure - 1]):
             issues.append(Issue("error", "out_of_range", "Nota fora do compasso.", hit.measure))
         seen[(hit.measure, hit.slot, hit.piece)] += 1
         slot_hits[(hit.measure, hit.slot)].add(hit.piece)
@@ -112,6 +112,7 @@ def validate_musicxml(xml_text: str, score: QuantizedScore) -> list[Issue]:
 
     issues: list[Issue] = []
     notes = 0
+    slots = {m.number: score.slots_in(m) for m in score.sync_map.measures}
     for measure in root.iter("measure"):
         number = int(measure.get("number", "0"))
         totals: Counter = Counter()
@@ -121,7 +122,7 @@ def validate_musicxml(xml_text: str, score: QuantizedScore) -> list[Issue]:
             if note.find("chord") is None:
                 totals[note.findtext("voice")] += int(note.findtext("duration", "0"))
         for voice, total in totals.items():
-            if total != score.slots_per_measure:
+            if total != slots.get(number):
                 issues.append(
                     Issue("error", "voice_length", f"Voz {voice} não fecha o compasso.", number)
                 )

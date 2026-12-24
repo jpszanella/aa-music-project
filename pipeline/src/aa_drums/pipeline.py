@@ -10,6 +10,7 @@ from aa_drums.audio import DEFAULT_SAMPLE_RATE, load_audio, save_audio
 from aa_drums.beats import track_beats
 from aa_drums.engrave import write_midi, write_musicxml
 from aa_drums.features import FRAMES_PER_SEC
+from aa_drums.meter import format_meter_map
 from aa_drums.models import TranscriptionArtifacts
 from aa_drums.neural import NeuralDrumTranscriber
 from aa_drums.quantize import quantize_hits
@@ -35,6 +36,7 @@ class PipelineConfig:
     subdivisions_per_beat: int = 4
     bpm_hint: float | None = None
     title: str | None = None
+    meter: str | None = None  # None (4/4), "auto" or "7/8x16,4/4x2"
     engine: Literal["auto", "neural", "spectral"] = "auto"
 
 
@@ -103,15 +105,20 @@ def run_pipeline(
         neural = cfg.engine == "neural" or (cfg.engine == "auto" and separation_engine != "hpss")
         active_transcriber = NeuralDrumTranscriber() if neural else SpectralDrumTranscriber()
 
-    activations = None
+    activations = drum_curves = None
     if isinstance(active_transcriber, NeuralDrumTranscriber):
         # When forced on a mix without HTDemucs, the full mix beats the HPSS residue.
         model_audio = drums_audio if separation_engine != "hpss" else audio
         acts = active_transcriber.activations(model_audio, sample_rate=sr)
         activations = (acts.beat, acts.downbeat, FRAMES_PER_SEC)
+        drum_curves = (acts.drums, FRAMES_PER_SEC)
         raw_hits = active_transcriber.decode(acts)
     else:
         raw_hits = active_transcriber.transcribe(drums_audio, sample_rate=sr)
+        if cfg.meter and cfg.engine == "auto":
+            # Even when the rules give the notes, the model is far better at finding bar 1.
+            curves = NeuralDrumTranscriber().activations(audio, sample_rate=sr).drums
+            drum_curves = (curves, FRAMES_PER_SEC)
 
     sync_map = track_beats(
         audio=beat_source,
@@ -120,6 +127,8 @@ def run_pipeline(
         beat_unit=cfg.beat_unit,
         bpm_hint=cfg.bpm_hint,
         activations=activations,
+        meter=cfg.meter,
+        drum_curves=drum_curves,
     )
 
     score = quantize_hits(
@@ -151,6 +160,7 @@ def run_pipeline(
         "transcription_engine": type(active_transcriber).__name__,
         "bpm_avg": sync_map.bpm_avg,
         "time_signature": sync_map.time_signature,
+        "meter_map": format_meter_map(sync_map.measures),
         "duration_sec": sync_map.duration_sec,
         "measure_count": len(sync_map.measures),
         "raw_hit_count": len(raw_hits),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import webbrowser
 from pathlib import Path
 from typing import Annotated, Literal
@@ -9,6 +10,7 @@ from rich.console import Console
 from rich.table import Table
 
 from aa_drums.evaluate import evaluate_directory
+from aa_drums.meter import check_meter
 from aa_drums.neural import NeuralDrumTranscriber
 from aa_drums.pipeline import PipelineConfig, run_pipeline
 from aa_drums.source import download_audio_from_url, is_url
@@ -66,6 +68,14 @@ def transcribe(
         float | None,
         typer.Option("--bpm-hint", help="Optional approximate BPM to guide beat tracking."),
     ] = None,
+    meter: Annotated[
+        str | None,
+        typer.Option(
+            "--meter",
+            help="Time signatures: a map like '7/8x16,4/4x2' (the last entry repeats), "
+            "'auto' to detect, or 'auto:7/8,4/4' to detect among those. Default: 4/4.",
+        ),
+    ] = None,
     engine: Annotated[
         Literal["auto", "neural", "spectral"],
         typer.Option(
@@ -86,6 +96,13 @@ def transcribe(
     if subdivision not in (8, 16):
         console.print("[red]Error:[/red] --subdivision must be 8 or 16.")
         raise typer.Exit(code=2)
+
+    if meter:
+        try:
+            check_meter(meter)
+        except ValueError as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            raise typer.Exit(code=2) from exc
 
     resolved_title = title
     if is_url(audio_source):
@@ -113,6 +130,7 @@ def transcribe(
         bpm_hint=bpm_hint,
         title=resolved_title,
         engine=engine,
+        meter=meter,
     )
 
     with console.status(f"[bold]Processing {audio_file.name}...[/bold]"):
@@ -128,6 +146,9 @@ def transcribe(
     table.add_row("Separation", artifacts.separation_engine)
     table.add_row("BPM (avg)", f"{artifacts.bpm_avg:.2f}")
     table.add_row("Measures", str(artifacts.measure_count))
+    if meter:
+        report = json.loads(artifacts.report_path.read_text(encoding="utf-8"))
+        table.add_row("Meter map", report["meter_map"])
     table.add_row("Quantized hits", str(artifacts.hit_count))
     table.add_row("Partitura PDF", str(artifacts.pdf_path))
     table.add_row("Partitura SVG", str(artifacts.svg_path))

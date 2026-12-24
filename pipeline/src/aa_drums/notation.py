@@ -126,15 +126,12 @@ def build_voice_events(
     """Turn the hits of one measure/voice into readable note and rest events."""
     table = duration_table(divisions)
     if not hits_by_slot:
-        if slots_per_measure in table:
-            note_type, dotted = table[slots_per_measure]
-            return [
-                VoiceEvent(
-                    0, slots_per_measure, note_type, dotted, (),
-                    is_rest=True, is_whole_measure_rest=True,
-                )
-            ]
-        return _rests(0, slots_per_measure, divisions, slots_per_measure)
+        return [
+            VoiceEvent(
+                0, slots_per_measure, "whole", False, (),
+                is_rest=True, is_whole_measure_rest=True,
+            )
+        ]
 
     occupied = sorted(hits_by_slot)
     events: list[VoiceEvent] = []

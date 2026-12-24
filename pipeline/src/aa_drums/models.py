@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class DrumPiece(StrEnum):
@@ -155,6 +155,9 @@ class MeasureSync(BaseModel):
     start_sec: float = Field(..., ge=0.0)
     end_sec: float = Field(..., gt=0.0)
     beats: list[float] = Field(..., min_length=1)
+    # Time signature of this measure; `SyncMap` fills it in with its own when left out.
+    numerator: int | None = Field(default=None, ge=1)
+    denominator: int | None = Field(default=None, ge=1)
 
 
 class SyncMap(BaseModel):
@@ -165,6 +168,18 @@ class SyncMap(BaseModel):
     beat_unit: int = Field(default=4, ge=1)
     duration_sec: float = Field(..., gt=0.0)
     measures: list[MeasureSync] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _fill_meters(self) -> SyncMap:
+        self.measures = [
+            m
+            if m.numerator
+            else m.model_copy(
+                update={"numerator": self.beats_per_measure, "denominator": self.beat_unit}
+            )
+            for m in self.measures
+        ]
+        return self
 
     @property
     def time_signature(self) -> str:
@@ -192,7 +207,13 @@ class QuantizedScore(BaseModel):
 
     @property
     def slots_per_measure(self) -> int:
-        return self.sync_map.beats_per_measure * self.subdivisions_per_beat
+        """Grid slots in a measure of the song's main time signature."""
+        sync = self.sync_map
+        return sync.beats_per_measure * 4 * self.subdivisions_per_beat // sync.beat_unit
+
+    def slots_in(self, measure: MeasureSync) -> int:
+        """Grid slots in `measure`; `subdivisions_per_beat` counts per quarter note."""
+        return measure.numerator * 4 * self.subdivisions_per_beat // measure.denominator
 
 
 class TranscriptionArtifacts(BaseModel):
