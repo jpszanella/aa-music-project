@@ -1,4 +1,6 @@
 /* Sounds made in the browser: a metronome whose pitch tells the instrument, and a small drum kit. */
+const SILENCE = new URL("silence.wav", document.currentScript.src).href;
+
 const sound = {
   // The kick is the ordinary click; each other voice sits a little higher.
   clicks: { kick: 800, snare: 1100, tom: 1400, cymbal: 2000 },
@@ -6,10 +8,21 @@ const sound = {
 
   /** Browsers only allow sound after a tap, so call this from one. */
   wake() {
-    // Without this, an iPhone in silent mode would mute the clicks but not the song.
+    // An iPhone in silent mode mutes sounds made by a page, unless the page is also playing
+    // media. A silent loop is enough; newer versions can simply be told.
     if (navigator.audioSession) navigator.audioSession.type = "playback";
-    this.context ||= new AudioContext();
-    this.context.resume();
+    if (!this.media) {
+      this.media = new Audio(SILENCE);
+      this.media.loop = true;
+    }
+    this.media.play().catch(() => {});
+    this.context ||= new (window.AudioContext || window.webkitAudioContext)();
+    this.context.resume().catch(() => {});
+  },
+
+  sleep() {
+    this.media?.pause();
+    this.context?.suspend();
   },
 
   /** A gain that fades to silence, already connected. */
@@ -21,8 +34,9 @@ const sound = {
     return out;
   },
 
-  tone(out, when, length, from, to = from) {
+  tone(out, when, length, from, to = from, shape = "sine") {
     const wave = this.context.createOscillator();
+    wave.type = shape;
     wave.frequency.setValueAtTime(from, when);
     if (to !== from) wave.frequency.exponentialRampToValueAtTime(to, when + 0.12);
     wave.connect(out);
@@ -32,7 +46,8 @@ const sound = {
 
   click(voice, when) {
     const length = 0.06;
-    this.tone(this.fade(voice === "cymbal" ? 0.18 : 0.5, when, length), when, length, this.clicks[voice]);
+    const pitch = this.clicks[voice];
+    this.tone(this.fade(voice === "cymbal" ? 0.3 : 0.7, when, length), when, length, pitch, pitch, "triangle");
   },
 
   drum(voice, when) {

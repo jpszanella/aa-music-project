@@ -114,6 +114,7 @@ const toy = {
   start() {
     sound.wake();
     this.playing = true;
+    setTimeout(() => { $("toyStatus").hidden = !this.playing || sound.context.state === "running"; }, 800);
     this.restart();
     this.showButton();
     this.tick();
@@ -122,7 +123,8 @@ const toy = {
   stop() {
     if (!this.playing) return;
     this.playing = false;
-    sound.context.suspend();
+    sound.sleep();
+    $("toyStatus").hidden = true;
     this.dial.rest();
     this.showButton();
   },
@@ -750,8 +752,10 @@ setInterval(() => metronome.tick(), 25); // a timer, because the song goes on in
 for (const type of ["seeked", "play"]) audio.addEventListener(type, () => { metronome.until = audio.currentTime - 0.02; });
 $("metronomeSelect").addEventListener("change", (e) => {
   metronome.set(e.target.value);
-  metronome.wake();
+  if (!audio.paused) metronome.wake();
 });
+audio.addEventListener("play", () => metronome.wake());
+audio.addEventListener("pause", () => { if (!toy.playing) sound.sleep(); });
 
 function toggle() {
   metronome.wake();

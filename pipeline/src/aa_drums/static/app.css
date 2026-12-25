@@ -111,6 +111,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 44px 24px 64px; }
 .play-figure svg { cursor: pointer; touch-action: manipulation; }
 .figure-bar { display: flex; align-items: center; gap: 14px; margin-top: 18px; }
 .play-figure .hint { margin-top: 12px; }
+.play-figure .note { margin-top: 12px; }
 .toy-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 16px; }
 .tempo { display: flex; align-items: center; gap: 10px; flex: 1 1 200px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tempo input { flex: 1; min-width: 60px; height: 44px; accent-color: var(--cymbal); cursor: pointer; }
