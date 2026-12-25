@@ -131,4 +131,10 @@ menos de 1 em cada 10 é encontrado. Revise essas passagens à mão.
 
 `uv run aa-drums serve` abre um fluxo em três passos: escolher a música, responder duas perguntas
 (o que toca no áudio e qual é o compasso) e receber a partitura com o player. Se algo sair errado,
-os botões acima da partitura voltam direto ao ajuste certo e geram de novo sem reenviar o áudio.
+os botões ao lado da partitura voltam direto ao ajuste certo e geram de novo sem reenviar o áudio.
+
+Cada compasso também é desenhado como figura: o tempo dá uma volta no círculo e cada instrumento
+vira um polígono, com os intervalos entre os toques (`3 + 3 + 2`). `E(3,8)` marca os ritmos
+euclidianos, em que 3 toques se espalham da forma mais uniforme possível em 8 posições. A ideia vem
+de Godfried Toussaint (*The Geometry of Musical Rhythm*) e do Groove Pizza, da NYU.
+As fontes Jost e STIX Two acompanham o app sob a licença OFL.

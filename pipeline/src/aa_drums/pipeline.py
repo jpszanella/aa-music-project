@@ -12,7 +12,7 @@ from aa_drums.beats import track_beats
 from aa_drums.engrave import write_midi, write_musicxml
 from aa_drums.features import FRAMES_PER_SEC
 from aa_drums.meter import format_meter_map
-from aa_drums.models import TranscriptionArtifacts
+from aa_drums.models import QuantizedScore, TranscriptionArtifacts
 from aa_drums.neural import NeuralDrumTranscriber
 from aa_drums.quantize import quantize_hits
 from aa_drums.render import write_sheet_html, write_sheet_pdf, write_sheet_svg
@@ -39,6 +39,17 @@ class PipelineConfig:
     title: str | None = None
     meter: str | None = None  # None (4/4), "auto" or "7/8x16,4/4x2"
     engine: Literal["auto", "neural", "spectral"] = "auto"
+
+
+def rhythm_shapes(score: QuantizedScore) -> list[dict]:
+    """Each measure as slots on a circle, for the geometric view of the web app."""
+    hits: dict[int, dict[str, list[int]]] = {}
+    for hit in sorted(score.hits, key=lambda h: h.slot):
+        hits.setdefault(hit.measure, {}).setdefault(hit.piece.value, []).append(hit.slot)
+    return [
+        {"measure": m.number, "slots": score.slots_in(m), "hits": hits.get(m.number, {})}
+        for m in score.sync_map.measures
+    ]
 
 
 def run_pipeline(
@@ -159,6 +170,9 @@ def run_pipeline(
     issues = validate_score(score) + validate_musicxml(
         musicxml_path.read_text(encoding="utf-8"), score
     )
+
+    rhythm_path = out_dir / "rhythm.json"
+    rhythm_path.write_text(json.dumps(rhythm_shapes(score)), encoding="utf-8")
 
     piece_counts = Counter(hit.piece.value for hit in score.hits)
     report = {

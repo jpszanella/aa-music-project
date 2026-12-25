@@ -4,311 +4,76 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>aa-drums | Partituras de bateria</title>
-  <style>
-    :root {
-      --bg: #F8FAFC; --surface: #FFFFFF; --surface-soft: #F1F5F9;
-      --border: #E2E8F0; --border-strong: #CBD5E1;
-      --text: #0F172A; --text-muted: #475569;
-      --accent: #2563EB; --accent-hover: #1D4ED8; --accent-soft: #EFF6FF;
-      --dark: #0F172A; --ok: #047857;
-      --danger: #B91C1C; --danger-soft: #FEF2F2;
-      --warn: #92400E; --warn-soft: #FFFBEB; --warn-border: #FDE68A;
-      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
-      --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.08);
-    }
-    * { box-sizing: border-box; }
-    html { scroll-padding-top: 80px; }
-    body {
-      margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; font-size: 15px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-      -webkit-font-smoothing: antialiased;
-    }
-    button, input, select { font: inherit; color: inherit; }
-    button { cursor: pointer; }
-    h1, h2, h3, p { margin: 0; }
-    :focus-visible { outline: 3px solid rgba(37, 99, 235, 0.45); outline-offset: 2px; }
-    [hidden] { display: none !important; }
-    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-
-    /* Top bar with the three steps */
-    .topbar {
-      position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px);
-    }
-    .topbar-inner {
-      max-width: 1080px; margin: 0 auto; padding: 12px 20px; min-height: 60px;
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
-    .brand-mark {
-      width: 30px; height: 30px; border-radius: 9px; background: var(--dark); color: #FFF;
-      display: grid; place-items: center; font-size: 13px; font-weight: 800;
-    }
-    .steps { display: flex; gap: 22px; list-style: none; margin: 0; padding: 0; }
-    .steps li {
-      display: flex; align-items: center; gap: 8px;
-      font-size: 14px; font-weight: 500; color: var(--text-muted);
-    }
-    .steps .dot {
-      width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
-      font-size: 12px; font-weight: 700; border: 1.5px solid var(--border-strong);
-    }
-    .steps li[aria-current] { color: var(--text); font-weight: 700; }
-    .steps li[aria-current] .dot { background: var(--accent); border-color: var(--accent); color: #FFF; }
-    .steps li.done .dot { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-
-    main { max-width: 1080px; margin: 0 auto; padding: 36px 20px 64px; }
-    .narrow { max-width: 680px; margin: 0 auto; }
-    .page-title { font-size: clamp(25px, 4vw, 33px); line-height: 1.18; letter-spacing: -0.025em; text-wrap: balance; }
-    .lead { margin-top: 10px; color: var(--text-muted); font-size: 16px; }
-    .card {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px;
-    }
-    .stack > * + * { margin-top: 20px; }
-
-    /* Buttons */
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      min-height: 44px; padding: 9px 18px; border-radius: 10px; border: 1px solid transparent;
-      font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    .btn-primary { background: var(--accent); color: #FFF; }
-    .btn-primary:hover { background: var(--accent-hover); }
-    .btn-outline { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
-    .btn-outline:hover { background: var(--surface-soft); }
-    .btn-big { width: 100%; min-height: 52px; font-size: 17px; }
-    .link-btn {
-      border: 0; background: none; padding: 8px 0; color: var(--accent); font-weight: 600;
-      text-decoration: underline; text-underline-offset: 3px;
-    }
-    .link-btn:hover { color: var(--accent-hover); }
-
-    /* Step 1 */
-    .dropzone {
-      display: flex; flex-direction: column; align-items: center; width: 100%;
-      padding: 38px 20px; text-align: center; border-radius: 12px; cursor: pointer;
-      border: 2px dashed var(--border-strong); background: #FAFCFF;
-      transition: border-color 0.15s ease, background 0.15s ease;
-    }
-    .dropzone:hover, .dropzone.dragover { border-color: var(--accent); background: var(--accent-soft); }
-    .dropzone:focus-within { outline: 3px solid rgba(37, 99, 235, 0.45); outline-offset: 2px; }
-    .dropzone svg { color: var(--accent); margin-bottom: 12px; }
-    .dropzone strong { font-size: 18px; }
-    .dropzone .hint { margin-top: 10px; }
-    .hint { font-size: 14px; color: var(--text-muted); }
-    .or { display: flex; align-items: center; gap: 14px; margin: 22px 0; color: var(--text-muted); font-size: 14px; }
-    .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-    .label { display: block; font-weight: 600; margin-bottom: 6px; }
-    .row { display: flex; gap: 10px; }
-    .row .input { flex: 1; min-width: 0; }
-    .input {
-      width: 100%; min-height: 44px; padding: 9px 12px; font-size: 16px; background: var(--surface);
-      border: 1px solid var(--border-strong); border-radius: 10px;
-    }
-    .label + .hint { margin: -4px 0 8px; }
-    .demo-line { margin-top: 18px; text-align: center; color: var(--text-muted); }
-
-    /* Step 2 */
-    .source {
-      display: flex; align-items: center; justify-content: space-between; gap: 14px;
-      padding: 10px 16px; border-radius: 12px; background: var(--accent-soft); border: 1px solid #BFDBFE;
-    }
-    .source div { min-width: 0; }
-    .source strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-    legend { float: left; width: 100%; padding: 0; margin-bottom: 10px; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
-    fieldset + fieldset { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border); }
-    legend + * { clear: both; }
-    .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-    .choice {
-      display: flex; gap: 10px; padding: 12px 14px; border: 1.5px solid var(--border-strong);
-      border-radius: 12px; cursor: pointer; background: var(--surface);
-    }
-    .choice:hover { border-color: var(--accent); }
-    .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-    .choice:has(input:focus-visible) { outline: 3px solid rgba(37, 99, 235, 0.45); outline-offset: 2px; }
-    .choice input { margin: 4px 0 0; width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--accent); }
-    .choice strong { display: block; }
-    .follow-up { margin-top: 12px; padding: 16px; border-radius: 12px; background: var(--surface-soft); }
-    .section-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .section-row .input { width: auto; }
-    .section-row input.input { width: 76px; }
-    .section-row .remove { margin-left: auto; min-width: 44px; min-height: 44px; }
-    .note {
-      padding: 12px 14px; border-radius: 10px; font-size: 14px;
-      color: var(--warn); background: var(--warn-soft); border: 1px solid var(--warn-border);
-    }
-    .note.error { color: var(--danger); background: var(--danger-soft); border-color: #FECACA; font-size: 15px; }
-    details.more { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 14px; }
-    summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; list-style: none; }
-    summary::-webkit-details-marker { display: none; }
-    .chev { transition: transform 0.15s ease; flex-shrink: 0; }
-    details[open] > summary .chev { transform: rotate(180deg); }
-    .more-fields { display: grid; gap: 20px; padding-top: 8px; }
-
-    /* Working */
-    .stages { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 14px; }
-    .stages li { display: flex; align-items: center; gap: 12px; color: var(--text-muted); }
-    .stages .mark {
-      width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border-strong);
-      display: grid; place-items: center; flex-shrink: 0; font-size: 13px; font-weight: 700;
-    }
-    .stages li.now { color: var(--text); font-weight: 600; }
-    .stages li.now .mark { border-color: var(--border); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
-    .stages li.done { color: var(--text); }
-    .stages li.done .mark { background: var(--ok); border-color: var(--ok); color: #FFF; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    /* Step 3 */
-    .result-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
-    .result-head > div:first-child { min-width: 0; flex: 1 1 320px; }
-    .result-title { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-    .result-actions { display: flex; gap: 10px; }
-    .menu { position: relative; }
-    .menu summary { border: 1px solid var(--border-strong); border-radius: 10px; padding: 9px 16px; background: var(--surface); }
-    .menu summary:hover { background: var(--surface-soft); }
-    .menu-list {
-      position: absolute; right: 0; top: calc(100% + 6px); z-index: 28; width: 290px; padding: 6px;
-      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-md);
-    }
-    .menu-list > * {
-      display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-radius: 8px;
-      background: none; color: var(--text); text-decoration: none; font-weight: 600;
-    }
-    .menu-list > *:hover { background: var(--surface-soft); }
-    .menu-list small { display: block; font-size: 13px; font-weight: 400; color: var(--text-muted); }
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .chip {
-      min-height: 40px; padding: 7px 14px; border-radius: 10px; font-size: 14px; font-weight: 600;
-      background: var(--surface); border: 1px solid var(--border-strong);
-    }
-    .chip:hover { border-color: var(--accent); color: var(--accent); }
-    .fix { margin: 20px 0; padding: 16px 18px; }
-    .fix h2 { font-size: 16px; }
-    .fix .hint + .hint { margin-top: 10px; }
-    .fix .block:not([hidden]) + .block { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
-    .sheet-tip { text-align: center; margin: 0 0 12px; }
-    .sheet-paper {
-      max-width: 860px; margin: 0 auto; background: #FFF; border: 1px solid var(--border);
-      border-radius: 10px; box-shadow: var(--shadow-md); overflow-x: auto;
-    }
-    .sheet-paper svg { display: block; width: 100%; min-width: 640px; height: auto; }
-    .sheet-paper .measure-group.flagged .measure-hit { fill: rgba(245, 158, 11, 0.16); }
-    .sheet-paper .measure-group.active .measure-hit { fill: rgba(37, 99, 235, 0.16); }
-
-    /* Player stays at the bottom, next to the thumb and out of the music's way */
-    .player {
-      position: sticky; bottom: 12px; z-index: 25; max-width: 860px; margin: 18px auto 0; padding: 12px 16px;
-      background: var(--surface); border: 1px solid var(--border-strong);
-      border-radius: 14px; box-shadow: var(--shadow-md);
-    }
-    .player-row { display: flex; align-items: center; gap: 14px; }
-    .player-row + .player-row { margin-top: 10px; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-    .play-btn {
-      width: 46px; height: 46px; border: 0; border-radius: 50%; flex-shrink: 0;
-      display: grid; place-items: center; background: var(--accent); color: #FFF;
-    }
-    .play-btn:hover { background: var(--accent-hover); }
-    .player input[type="range"] { flex: 1; min-width: 60px; height: 28px; accent-color: var(--accent); cursor: pointer; }
-    .clock { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-    .clock strong { display: block; color: var(--text); }
-    .segmented { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--border); }
-    .segmented button { min-height: 36px; padding: 5px 13px; border: 0; border-radius: 7px; background: none; font-size: 14px; font-weight: 600; color: var(--text-muted); }
-    .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14); }
-    .speed { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted); }
-    .speed select { min-height: 42px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); padding: 5px 8px; font-weight: 600; color: var(--text); }
-    .follow { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); box-shadow: var(--shadow-md); }
-
-    @media (max-width: 640px) {
-      main { padding: 24px 16px 40px; }
-      .card { padding: 18px; }
-      .topbar-inner { padding: 10px 16px; }
-      .brand span { display: none; }
-      .steps { gap: 14px; }
-      .steps li:not([aria-current]) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-      .choices { grid-template-columns: 1fr; }
-      .result-actions, .result-actions .btn-primary { flex: 1; }
-      .player { bottom: 8px; padding: 10px 12px; }
-      .player-row { gap: 10px; }
-      .segmented button { padding: 5px 7px; font-size: 13px; }
-      .speed span { display: none; }
-      .speed select { padding: 5px 4px; }
-      .page-title { font-size: 25px; }
-    }
-    .swipe { display: none; }
-    @media (max-width: 700px) { .swipe { display: inline; } }
-    @media (hover: none) { .keys { display: none; } }
-    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .stages li.now .mark { animation-duration: 4s; } }
-    @media print {
-      body { background: #FFF; }
-      .topbar, #newSongBtn, .result-head, .fix, .player, .sheet-tip, #chooseView, #settingsView, #workingView { display: none !important; }
-      main { max-width: none; padding: 0; }
-      .sheet-paper { max-width: none; border: 0; box-shadow: none; overflow: visible; }
-      .sheet-paper svg { min-width: 0; }
-      .sheet-paper .measure-hit { fill: transparent !important; }
-    }
-  </style>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand"><div class="brand-mark" aria-hidden="true">AA</div><span>aa-drums</span></div>
+      <div class="brand"><img src="/static/icon.svg" alt="" /><span>aa-drums</span></div>
       <ol class="steps" id="steps" aria-label="Etapas">
-        <li><span class="dot">1</span><span class="name">Música</span></li>
-        <li><span class="dot">2</span><span class="name">Ajustes</span></li>
-        <li><span class="dot">3</span><span class="name">Partitura</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21.5 20h-19z"/></svg><span class="name">Música</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/></svg><span class="name">Ajustes</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 7.4-3.8 11.8H5.8L2 9.4z"/></svg><span class="name">Partitura</span></li>
       </ol>
     </div>
   </header>
 
   <main>
     <!-- 1. Choose the song -->
-    <section id="chooseView" class="narrow stack">
-      <div>
-        <h1 class="page-title" tabindex="-1">Qual música você quer tocar?</h1>
-        <p class="lead">Escolha o áudio e receba a partitura de bateria em PDF, com a música tocando junto.</p>
-      </div>
-      <div class="card">
+    <section id="chooseView" class="split">
+      <div class="stack">
+        <div>
+          <h1 class="page-title" tabindex="-1">Toda batida tem uma forma.</h1>
+          <p class="lead">Escolha uma música e receba a partitura de bateria em PDF, com cada compasso desenhado como figura e tocando junto.</p>
+        </div>
         <label class="dropzone" id="dropzone">
           <input class="sr-only" type="file" id="audioInput" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff,.aif" />
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-          <strong>Escolher arquivo de áudio</strong>
-          <span>ou arraste para cá</span>
-          <span class="hint">MP3, WAV, FLAC, OGG ou M4A, com até 15 minutos e 100 MB</span>
+          <svg viewBox="0 0 54 54" aria-hidden="true"><circle cx="27" cy="27" r="25"/><path d="M27 2 48.7 39.5H5.3z"/><path d="M27 19v16M19 27h16" stroke-width="3"/></svg>
+          <span><strong>Escolher arquivo de áudio</strong>ou arraste para cá. MP3, WAV, FLAC, OGG ou M4A, até 15 minutos.</span>
         </label>
-        <div class="or">ou</div>
         <form id="urlForm" novalidate>
-          <label class="label" for="urlInput">Colar um link</label>
+          <label class="label" for="urlInput">Ou cole um link do YouTube ou SoundCloud</label>
           <div class="row">
             <input class="input" type="url" id="urlInput" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" />
             <button class="btn btn-outline" type="submit">Continuar</button>
           </div>
-          <p class="hint" style="margin-top:6px">YouTube, YouTube Music ou SoundCloud</p>
         </form>
-        <div class="note error" id="chooseError" role="alert" style="margin-top:16px" hidden></div>
+        <div class="note error" id="chooseError" role="alert" hidden></div>
+        <p class="hint">Só quer ver o resultado? <button class="link-btn" type="button" id="demoBtn">Abrir um exemplo</button></p>
       </div>
-      <p class="demo-line">Só quer ver como funciona? <button class="link-btn" type="button" id="demoBtn">Abrir um exemplo</button></p>
+
+      <div class="play-figure">
+        <svg id="toyDial" role="img" aria-label="Um compasso desenhado em círculo"></svg>
+        <div class="figure-bar">
+          <button class="play-btn" type="button" id="toyPlay" aria-label="Tocar a figura"></button>
+          <ul class="voices" id="toyVoices"></ul>
+        </div>
+        <div class="chips" id="toyPresets" role="group" aria-label="Ritmos de exemplo"></div>
+        <p class="hint">Um compasso dá uma volta no círculo. Toque nos anéis para pôr ou tirar batidas.</p>
+      </div>
     </section>
 
     <!-- 2. Two questions -->
-    <section id="settingsView" class="narrow stack" hidden>
+    <section id="settingsView" class="split" hidden>
+      <div class="stack">
       <div>
-        <h1 class="page-title" id="settingsTitle" tabindex="-1">Conte um pouco sobre a música</h1>
+        <h1 class="page-title small" id="settingsTitle" tabindex="-1">Conte um pouco sobre a música</h1>
         <p class="lead" id="settingsLead">São duas perguntas. Na dúvida, deixe como está.</p>
       </div>
       <div class="source">
         <div><span class="hint" id="sourceKind">Arquivo</span><strong id="sourceName"></strong></div>
         <button class="link-btn" type="button" id="changeSourceBtn">Trocar</button>
       </div>
-      <form class="card" id="settingsForm" novalidate>
+      <form id="settingsForm" novalidate>
         <fieldset id="contentField">
           <legend>O que toca nesse áudio?</legend>
           <div class="choices">
             <label class="choice"><input type="radio" name="content" value="full" checked />
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20"/><path d="M24 4 41.3 34H6.7z"/><path d="M10 10h28v28H10z"/></svg>
               <span><strong>A música inteira</strong><span class="hint">Com voz e outros instrumentos. O app separa a bateria.</span></span></label>
             <label class="choice"><input type="radio" name="content" value="isolated" />
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20"/><circle cx="24" cy="24" r="9"/></svg>
               <span><strong>Só a bateria</strong><span class="hint">A faixa já está isolada. É o que dá o melhor resultado.</span></span></label>
           </div>
           <p class="note" id="basicSeparation" style="margin-top:12px" hidden>A separação deste computador é a básica e erra mais notas com a música inteira. Se você tiver a faixa só da bateria, use ela.</p>
@@ -318,12 +83,16 @@
           <legend>Qual é o compasso?</legend>
           <div class="choices">
             <label class="choice"><input type="radio" name="meter" value="common" checked />
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4 44 24 24 44 4 24z"/></svg>
               <span><strong>4/4</strong><span class="hint">O da maioria das músicas de rock e pop.</span></span></label>
             <label class="choice"><input type="radio" name="meter" value="single" />
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4 43 17.8 35.8 40.2H12.2L5 17.8z"/></svg>
               <span><strong>Outro, sempre igual</strong><span class="hint">3/4, 5/4, 7/8 do começo ao fim.</span></span></label>
             <label class="choice"><input type="radio" name="meter" value="changes" />
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6 25 12v11l-6 8H9l-6-8V12z"/><path d="M35 22 46 33 35 44 24 33z"/></svg>
               <span><strong>Muda durante a música</strong><span class="hint">Por exemplo, 7/8 no verso e 4/4 no refrão.</span></span></label>
             <label class="choice"><input type="radio" name="meter" value="auto" />
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" stroke-dasharray="4 6"/><path d="M19 19a5 5 0 1 1 7 5c-2 1-2 2-2 4M24 33v.5"/></svg>
               <span><strong>Não sei</strong><span class="hint">O app tenta descobrir ouvindo a bateria.</span></span></label>
           </div>
           <div class="follow-up" id="singleMeter" hidden>
@@ -368,16 +137,23 @@
         <button class="btn btn-primary btn-big" type="submit" id="submitBtn" style="margin-top:22px">Gerar partitura</button>
         <div style="text-align:center;margin-top:8px"><button class="link-btn" type="button" id="backToSheet" hidden>Voltar sem mudar nada</button></div>
       </form>
+      </div>
+      <div class="aside-figure" aria-live="polite">
+        <svg id="meterDial" role="img" aria-label="A figura do compasso"></svg>
+        <p class="equation math" id="meterEquation"></p>
+        <p class="hint" id="meterCaption"></p>
+      </div>
     </section>
 
     <!-- Working -->
-    <section id="workingView" class="narrow" hidden>
-      <div class="card">
-        <h1 class="page-title" tabindex="-1" style="font-size:24px">Escrevendo a partitura</h1>
-        <p class="hint" style="margin-top:6px">Deixe esta página aberta. Tempo até agora: <span id="elapsed">0:00</span></p>
+    <section id="workingView" class="split" hidden>
+      <div>
+        <h1 class="page-title small" tabindex="-1">Traçando a partitura</h1>
+        <p class="lead">Deixe esta página aberta. Tempo até agora: <span id="elapsed">0:00</span></p>
         <ol class="stages" id="stages"></ol>
         <p class="sr-only" id="stageStatus" role="status"></p>
       </div>
+      <div class="working-figure trace"><svg id="workingDial" aria-hidden="true"></svg></div>
     </section>
 
     <!-- 3. The sheet -->
@@ -403,7 +179,21 @@
         </div>
       </div>
 
-      <div class="card fix">
+      <div class="song-map" id="songMap">
+        <div class="song-map-head"><h2>A música em figuras</h2><p class="hint" id="mapSummary"></p></div>
+        <div class="frieze" id="frieze"></div>
+      </div>
+
+      <div class="studio">
+      <aside>
+        <div class="now-bar" id="nowBar">
+          <svg id="barDial" role="img" aria-label="O compasso atual em figura"></svg>
+          <div>
+            <p class="bar-name"><span id="barName"></span><span class="math" id="barMeter"></span></p>
+            <ul class="voices" id="barVoices"></ul>
+          </div>
+        </div>
+      <div class="fix">
         <div class="block" id="reviewBlock" hidden>
           <h2>Confira estes compassos</h2>
           <p class="hint" id="reviewText"></p>
@@ -426,6 +216,8 @@
         </div>
       </div>
 
+      </aside>
+      <div>
       <p class="hint sheet-tip">Toque em um compasso para ouvir a partir dele.<span class="swipe"> Arraste a partitura para o lado para ver o resto.</span><span class="keys"> No teclado, espaço toca e pausa, e as setas mudam de compasso.</span></p>
       <div class="sheet-paper" id="sheet"></div>
 
@@ -453,558 +245,12 @@
         </div>
         <audio id="audio" preload="auto"></audio>
       </div>
+      </div>
+      </div>
     </section>
   </main>
 
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const VIEWS = { choose: 0, settings: 1, working: 1, result: 2 };
-    const STAGES = {
-      queue: "Esperando a vez",
-      download: "Baixando o áudio do link",
-      separate: "Separando a bateria dos outros instrumentos",
-      transcribe: "Ouvindo cada peça da bateria",
-      rhythm: "Achando o andamento e os compassos",
-      engrave: "Desenhando a partitura",
-    };
-    const METERS = ["2/4", "3/4", "5/4", "6/4", "7/4", "5/8", "6/8", "7/8", "9/8", "11/8", "12/8", "13/8"];
-    const EXTENSIONS = /\.(mp3|wav|flac|ogg|m4a|aac|aiff?)$/i;
-    const audio = $("audio");
-    const sheet = $("sheet");
-
-    let source = null; // { file } or { url }
-    let job = null;
-    let activeMeasure = null;
-    let following = true;
-    let basicSeparation = false;
-
-    /* ---------- Navigation ---------- */
-
-    function show(name, focus = true) {
-      for (const view of Object.keys(VIEWS)) $(view + "View").hidden = view !== name;
-      [...$("steps").children].forEach((li, i) => {
-        li.classList.toggle("done", i < VIEWS[name]);
-        if (i === VIEWS[name]) li.setAttribute("aria-current", "step");
-        else li.removeAttribute("aria-current");
-      });
-      if (name !== "result") audio.pause();
-      if (focus) {
-        window.scrollTo(0, 0);
-        $(name + "View").querySelector("h1").focus({ preventScroll: true });
-      }
-    }
-
-    function setError(id, message) {
-      $(id).textContent = message || "";
-      $(id).hidden = !message;
-      if (message) $(id).scrollIntoView({ block: "center" });
-    }
-
-    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-    function clock(sec) {
-      const s = Math.max(0, Math.floor(sec || 0));
-      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    }
-
-    /* ---------- 1. Choose the song ---------- */
-
-    function useSource(next, kind, name) {
-      source = next;
-      job = null; // a new song has no sheet to go back to
-      $("sourceKind").textContent = kind;
-      $("sourceName").textContent = name;
-      resetSettings();
-      if (next.file) $("titleInput").value = name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
-      $("titleInput").placeholder = next.url ? "Em branco, usa o título do vídeo" : "";
-      setError("chooseError");
-      openSettings();
-    }
-
-    function chooseFile(file) {
-      if (!file) return;
-      if (!EXTENSIONS.test(file.name)) {
-        return setError("chooseError", "Esse arquivo não é um áudio que o app consegue ler. Use MP3, WAV, FLAC, OGG ou M4A.");
-      }
-      if (file.size > 100 * 1024 * 1024) {
-        return setError("chooseError", "O arquivo passa de 100 MB. Converta para MP3 e tente de novo.");
-      }
-      useSource({ file }, "Arquivo", file.name);
-    }
-
-    $("audioInput").addEventListener("change", (e) => {
-      chooseFile(e.target.files[0]);
-      e.target.value = ""; // choosing the same file again must still fire
-    });
-    const dropzone = $("dropzone");
-    for (const type of ["dragover", "dragleave", "drop"]) {
-      dropzone.addEventListener(type, (e) => {
-        e.preventDefault();
-        dropzone.classList.toggle("dragover", type === "dragover");
-        if (type === "drop") chooseFile(e.dataTransfer.files[0]);
-      });
-    }
-
-    $("urlForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const url = $("urlInput").value.trim();
-      if (!/^https?:\/\/\S+\.\S+/i.test(url)) {
-        return setError("chooseError", "Cole o endereço completo, começando com https://");
-      }
-      useSource({ url }, "Link", url);
-    });
-
-    $("demoBtn").addEventListener("click", () => {
-      source = null;
-      resetSettings();
-      run("/api/demo", {}, ["separate"], "choose", "chooseError");
-    });
-
-    /* ---------- 2. Settings ---------- */
-
-    const picked = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
-    function pick(name, value) {
-      document.querySelector(`input[name="${name}"][value="${value}"]`).checked = true;
-    }
-
-    function meterOptions(select, value) {
-      const all = METERS.includes(value) || value === "4/4" ? METERS : [value, ...METERS];
-      const list = select.id === "singleSelect" ? all : ["4/4", ...all];
-      select.replaceChildren(...list.map((m) => new Option(m, m, false, m === value)));
-    }
-
-    function addSection(meter, count) {
-      const row = document.createElement("div");
-      row.className = "section-row";
-      row.innerHTML = `
-        <input class="input count" type="number" inputmode="numeric" min="1" max="999" aria-label="Quantos compassos" />
-        <span class="words"></span>
-        <select class="input meter" aria-label="Compasso do trecho"></select>
-        <span class="until">até o fim</span>
-        <button class="link-btn remove" type="button">Tirar</button>`;
-      row.querySelector(".count").value = count;
-      meterOptions(row.querySelector(".meter"), meter);
-      row.querySelector(".remove").addEventListener("click", () => {
-        row.remove();
-        refreshSections();
-      });
-      $("sections").append(row);
-      refreshSections();
-    }
-
-    function refreshSections() {
-      const rows = [...$("sections").children];
-      rows.forEach((row, i) => {
-        const last = i === rows.length - 1;
-        row.querySelector(".count").hidden = last;
-        row.querySelector(".until").hidden = !last;
-        row.querySelector(".words").textContent = last ? "Depois," : "compassos de";
-        row.querySelector(".remove").hidden = rows.length <= 2;
-      });
-    }
-
-    function setSections(sections) {
-      $("sections").replaceChildren();
-      sections.forEach(([meter, count]) => addSection(meter, count));
-    }
-
-    $("addSection").addEventListener("click", () => {
-      const rows = $("sections").children;
-      const last = rows[rows.length - 1].querySelector(".meter").value;
-      addSection(last === "4/4" ? "7/8" : "4/4", 4);
-      rows[rows.length - 2].querySelector(".count").focus();
-    });
-
-    function refreshSettings() {
-      const meter = picked("meter");
-      $("singleMeter").hidden = meter !== "single";
-      $("changingMeter").hidden = meter !== "changes";
-      $("autoNote").hidden = meter !== "auto";
-      $("basicSeparation").hidden = !(basicSeparation && picked("content") === "full");
-      $("detailNote").hidden = $("detailSelect").value !== "32";
-    }
-    $("settingsForm").addEventListener("change", refreshSettings);
-
-    function resetSettings() {
-      $("settingsForm").reset();
-      meterOptions($("singleSelect"), "3/4");
-      setSections([["7/8", 8], ["4/4", 4]]);
-      $("moreOptions").open = false;
-      refreshSettings();
-    }
-
-    function meterValue() {
-      const choice = picked("meter");
-      if (choice === "common") return null;
-      if (choice === "auto") return "auto";
-      if (choice === "single") return $("singleSelect").value;
-      const rows = [...$("sections").children];
-      return rows
-        .map((row, i) => {
-          const meter = row.querySelector(".meter").value;
-          if (i === rows.length - 1) return meter;
-          const count = Number(row.querySelector(".count").value);
-          if (!Number.isInteger(count) || count < 1 || count > 999) {
-            row.querySelector(".count").focus();
-            throw new Error("Diga quantos compassos tem cada trecho, com um número de 1 a 999.");
-          }
-          return `${meter}x${count}`;
-        })
-        .join(",");
-    }
-
-    /** Opens the questions; `fix` is the id of the field to correct, when coming from a sheet. */
-    function openSettings(fix) {
-      setError("settingsError");
-      $("settingsTitle").textContent = job ? "O que precisa mudar?" : "Conte um pouco sobre a música";
-      $("settingsLead").textContent = job
-        ? "Corrija e gere de novo. O resto continua igual."
-        : "São duas perguntas. Na dúvida, deixe como está.";
-      $("submitBtn").textContent = job ? "Gerar de novo" : "Gerar partitura";
-      $("backToSheet").hidden = !job;
-      $("tempoHints").hidden = !job;
-      if (job) {
-        const bpm = job.report.bpm_avg;
-        const options = [["Metade", bpm / 2], ["Dobro", bpm * 2]].filter(([, v]) => v >= 30 && v <= 300);
-        $("tempoHints").replaceChildren(
-          ...options.map(([label, value]) => {
-            const chip = document.createElement("button");
-            chip.type = "button";
-            chip.className = "chip";
-            chip.textContent = `${label} do atual: ${Math.round(value)}`;
-            chip.addEventListener("click", () => { $("bpmInput").value = Math.round(value); });
-            return chip;
-          })
-        );
-      }
-      show("settings");
-      if (!fix) return;
-      if (fix === "meterField") loadDetectedMeter();
-      if (fix === "detailField") $("detailSelect").value = "32";
-      if (fix !== "meterField") $("moreOptions").open = true;
-      refreshSettings();
-      $(fix).scrollIntoView({ block: "center" });
-      $(fix).querySelector("input:checked, input:not([type=radio]), select").focus({ preventScroll: true });
-    }
-
-    /** Start the correction from what the app wrote, so only the wrong bars need touching. */
-    function loadDetectedMeter() {
-      if (picked("meter") !== "auto") return;
-      const sections = job.report.meter_map.split(",").map((part) => {
-        const [meter, count] = part.split("x");
-        return [meter, Number(count) || 1];
-      });
-      if (sections.length > 1) {
-        setSections(sections);
-        pick("meter", "changes");
-      } else if (sections[0][0] !== "4/4") {
-        meterOptions($("singleSelect"), sections[0][0]);
-        pick("meter", "single");
-      }
-    }
-
-    $("changeSourceBtn").addEventListener("click", () => show("choose"));
-    $("backToSheet").addEventListener("click", () => show("result"));
-
-    $("settingsForm").addEventListener("submit", (e) => {
-      e.preventDefault();
-      setError("settingsError");
-      const values = { subdivision: Number($("detailSelect").value) };
-      try {
-        const meter = meterValue();
-        if (meter) values.meter = meter;
-        const bpm = $("bpmInput").value.trim();
-        if (!$("bpmInput").checkValidity()) {
-          $("moreOptions").open = true;
-          $("bpmInput").focus();
-          throw new Error("O andamento precisa ser um número entre 30 e 300 BPM.");
-        }
-        if (bpm) values.bpm_hint = Number(bpm);
-      } catch (err) {
-        return setError("settingsError", err.message);
-      }
-      const title = $("titleInput").value.trim();
-      if (title) values.title = title;
-      values.skip_separation = picked("content") === "isolated";
-
-      const expected = values.skip_separation ? [] : ["separate"];
-      if (source.url) {
-        const body = JSON.stringify({ url: source.url, ...values });
-        run("/api/transcribe-url", { body, headers: { "Content-Type": "application/json" } },
-          ["download", ...expected], "settings", "settingsError");
-      } else {
-        const body = new FormData();
-        body.append("file", source.file);
-        for (const [key, value] of Object.entries(values)) body.append(key, value);
-        run("/api/transcribe", { body }, expected, "settings", "settingsError");
-      }
-    });
-
-    /* ---------- Working ---------- */
-
-    function drawStages(list, current) {
-      const at = list.indexOf(current);
-      $("stages").replaceChildren(
-        ...list.map((key, i) => {
-          const li = document.createElement("li");
-          li.className = i < at ? "done" : i === at ? "now" : "";
-          const mark = document.createElement("span");
-          mark.className = "mark";
-          mark.textContent = i < at ? "✓" : "";
-          li.append(mark, STAGES[key]);
-          return li;
-        })
-      );
-      if (current) $("stageStatus").textContent = STAGES[current];
-    }
-
-    async function run(path, options, expected, backTo, errorId) {
-      const id = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
-      let list = [...expected, "transcribe", "rhythm", "engrave"];
-      let current = list[0];
-      const began = Date.now();
-      const tick = () => { $("elapsed").textContent = clock((Date.now() - began) / 1000); };
-      drawStages(list, current);
-      tick();
-      show("working");
-      const timer = setInterval(async () => {
-        tick();
-        try {
-          const { stage } = await (await fetch(`/api/progress/${id}`)).json();
-          if (!stage || stage === current) return;
-          if (stage === "queue" && !list.includes("queue")) list = ["queue", ...list];
-          current = stage;
-          drawStages(list, current);
-        } catch (_) { /* the main request reports connection problems */ }
-      }, 700);
-      try {
-        let res;
-        try {
-          res = await fetch(path, { method: "POST", ...options, headers: { ...options.headers, "X-Progress-Id": id } });
-        } catch (_) {
-          throw new Error("O app parou de responder. Veja se ele ainda está aberto no computador e tente de novo.");
-        }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(typeof data.detail === "string" ? data.detail : "Não deu para gerar a partitura. Confira os ajustes e tente de novo.");
-        }
-        await openJob(data);
-      } catch (err) {
-        show(backTo);
-        setError(errorId, err.message);
-      } finally {
-        clearInterval(timer);
-      }
-    }
-
-    /* ---------- 3. The sheet ---------- */
-
-    async function openJob(data) {
-      const svg = await fetch(data.urls.svg);
-      if (!svg.ok) throw new Error("A partitura foi gerada, mas não abriu. Tente de novo.");
-      sheet.innerHTML = await svg.text();
-      job = data;
-      history.replaceState(null, "", `#${job.job_id}`); // reloading keeps the sheet
-      const report = job.report;
-      document.title = `${job.title} | aa-drums`;
-      $("resTitle").textContent = job.title;
-      const meters = [...new Set(report.meter_map.split(",").map((part) => part.split("x")[0]))];
-      $("resSummary").textContent = [
-        `${Math.round(report.bpm_avg)} BPM`,
-        meters.length > 3 ? "vários compassos" : meters.join(" e "),
-        plural(report.measure_count, "compasso", "compassos"),
-      ].join(" · ");
-      const links = { downloadPdf: "pdf", downloadMidi: "midi", downloadXml: "musicxml", downloadTab: "tab", downloadSvg: "svg_download" };
-      for (const [id, key] of Object.entries(links)) $(id).href = job.urls[key];
-
-      drawReview(report.validation || []);
-      $("fixBlock").hidden = !source; // an example or a reloaded page has no audio to send again
-      $("restartBlock").hidden = Boolean(source);
-      $("separationTip").hidden = job.separation_engine !== "hpss";
-
-      for (const button of $("stems").children) button.hidden = !job.urls[button.dataset.stem];
-      $("stems").hidden = [...$("stems").children].filter((b) => !b.hidden).length < 2;
-      activeMeasure = null;
-      setFollowing(true);
-      $("speedSelect").value = "1";
-      $("scrubber").value = 0;
-      playStem(job.urls.original_audio ? "original_audio" : "drums_audio");
-      highlight(job.sync_map.measures[0].number, false);
-      show("result");
-    }
-
-    function drawReview(issues) {
-      const bars = [...new Set(issues.map((i) => i.measure).filter(Boolean))].sort((a, b) => a - b);
-      $("reviewBlock").hidden = !issues.length;
-      $("reviewText").textContent = bars.length
-        ? "Eles têm algo incomum e podem estar errados. Toque para ver e ouvir."
-        : [...new Set(issues.map((i) => i.message))].join(" ");
-      $("reviewChips").replaceChildren(
-        ...bars.map((bar) => {
-          group(bar)?.classList.add("flagged");
-          const chip = document.createElement("button");
-          chip.type = "button";
-          chip.className = "chip";
-          chip.textContent = bar;
-          chip.setAttribute("aria-label", `Ouvir o compasso ${bar}`);
-          chip.addEventListener("click", () => goTo(bar, true));
-          return chip;
-        })
-      );
-    }
-
-    $("fixChips").addEventListener("click", (e) => {
-      if (e.target.dataset.fix) openSettings(e.target.dataset.fix);
-    });
-    $("printBtn").addEventListener("click", () => { $("menu").open = false; window.print(); });
-    const startOver = () => {
-      source = job = null;
-      $("urlInput").value = "";
-      history.replaceState(null, "", location.pathname);
-      document.title = "aa-drums | Partituras de bateria";
-      show("choose");
-    };
-    $("newSongBtn").addEventListener("click", startOver);
-    $("restartBtn").addEventListener("click", startOver);
-    document.addEventListener("click", (e) => {
-      if (!$("menu").contains(e.target) || e.target.closest(".menu-list a")) $("menu").open = false;
-    });
-
-    /* ---------- Player ---------- */
-
-    const group = (bar) => sheet.querySelector(`.measure-group[data-measure="${bar}"]`);
-    const calm = matchMedia("(prefers-reduced-motion: reduce)");
-
-    function setFollowing(value) {
-      following = value;
-      $("followBtn").hidden = value;
-    }
-
-    function reveal(bar) {
-      group(bar)?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "center", inline: "center" });
-    }
-
-    function highlight(bar, scroll) {
-      if (activeMeasure !== bar) {
-        group(activeMeasure)?.classList.remove("active");
-        group(bar)?.classList.add("active");
-        activeMeasure = bar;
-        $("measureLabel").textContent = `Compasso ${bar}`;
-        $("followBtn").textContent = `Voltar ao compasso ${bar}`;
-        if (scroll && following) reveal(bar);
-      }
-    }
-
-    function barAt(time) {
-      const bars = job.sync_map.measures;
-      return (bars.find((m) => time < m.end_sec) || bars[bars.length - 1]).number;
-    }
-
-    function showTime() {
-      const total = audio.duration || job.sync_map.duration_sec;
-      $("scrubber").max = total;
-      $("scrubber").value = audio.currentTime;
-      $("scrubber").setAttribute("aria-valuetext", `${clock(audio.currentTime)}, compasso ${activeMeasure}`);
-      $("timeLabel").textContent = `${clock(audio.currentTime)} / ${clock(total)}`;
-    }
-
-    function goTo(bar, scroll) {
-      const measure = job.sync_map.measures.find((m) => m.number === bar);
-      if (!measure) return;
-      setFollowing(true);
-      audio.currentTime = measure.start_sec + 0.001; // rounding must not land in the bar before
-      highlight(bar, false);
-      if (scroll) reveal(bar);
-      showTime();
-    }
-
-    function playStem(stem) {
-      const time = audio.currentTime;
-      const playing = !audio.paused;
-      const sameSong = audio.dataset.job === job.job_id;
-      audio.dataset.job = job.job_id;
-      for (const button of $("stems").children) button.setAttribute("aria-pressed", button.dataset.stem === stem);
-      audio.src = job.urls[stem] || "";
-      audio.addEventListener("loadedmetadata", () => {
-        audio.playbackRate = Number($("speedSelect").value);
-        if (sameSong) audio.currentTime = Math.min(time, audio.duration);
-        if (sameSong && playing) audio.play().catch(() => {});
-        showTime();
-      }, { once: true });
-    }
-
-    function toggle() {
-      if (audio.paused) {
-        setFollowing(true);
-        audio.play().catch(() => {});
-      } else {
-        audio.pause();
-      }
-    }
-
-    function frame() {
-      if (audio.paused || !job) return;
-      highlight(barAt(audio.currentTime), true);
-      showTime();
-      requestAnimationFrame(frame);
-    }
-
-    for (const type of ["play", "pause"]) {
-      audio.addEventListener(type, () => {
-        const playing = !audio.paused;
-        $("playIcon").toggleAttribute("hidden", playing);
-        $("pauseIcon").toggleAttribute("hidden", !playing);
-        $("playBtn").setAttribute("aria-label", playing ? "Pausar" : "Tocar");
-        if (playing) requestAnimationFrame(frame);
-      });
-    }
-    $("playBtn").addEventListener("click", toggle);
-    $("scrubber").addEventListener("input", () => {
-      audio.currentTime = Number($("scrubber").value);
-      highlight(barAt(audio.currentTime), true);
-      showTime();
-    });
-    $("stems").addEventListener("click", (e) => { if (e.target.dataset.stem) playStem(e.target.dataset.stem); });
-    $("speedSelect").addEventListener("change", (e) => { audio.playbackRate = Number(e.target.value); });
-    $("followBtn").addEventListener("click", () => { setFollowing(true); reveal(activeMeasure); });
-    sheet.addEventListener("click", (e) => {
-      const target = e.target.closest(".measure-group");
-      if (!target) return;
-      goTo(Number(target.dataset.measure), false);
-      audio.play().catch(() => {});
-    });
-    // Scrolling by hand means "let me look around": stop dragging the page back.
-    for (const type of ["wheel", "touchmove"]) {
-      window.addEventListener(type, (e) => {
-        if (!audio.paused && !e.target.closest?.(".player")) setFollowing(false);
-      }, { passive: true });
-    }
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") $("menu").open = false;
-      if ($("resultView").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.target.closest("input, select, button, a, summary")) return;
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (e.key === " ") { e.preventDefault(); toggle(); }
-      else if (step) { e.preventDefault(); goTo(activeMeasure + step, true); }
-    });
-
-    /* ---------- Start ---------- */
-
-    (async () => {
-      show("choose", false);
-      resetSettings();
-      try {
-        basicSeparation = !(await (await fetch("/api/health")).json()).htdemucs_available;
-        refreshSettings();
-      } catch (_) { /* only affects a tip */ }
-      const saved = location.hash.slice(1);
-      if (!/^[a-f0-9]{12}$/.test(saved)) return;
-      try {
-        const res = await fetch(`/api/jobs/${saved}`);
-        if (res.ok) await openJob(await res.json());
-        else history.replaceState(null, "", location.pathname); // sheets are kept for 24 h
-      } catch (_) { /* stay on the first step */ }
-    })();
-  </script>
+  <script src="/static/dial.js"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
