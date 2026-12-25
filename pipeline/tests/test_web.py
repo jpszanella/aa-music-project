@@ -237,3 +237,10 @@ def test_metronome_pitch_rises_from_the_kick() -> None:
     clicks = re.search(r"clicks: \{(.*?)\}", script).group(1)
     pitch = {name: int(hz) for name, hz in re.findall(r"(\w+): (\d+)", clicks)}
     assert pitch["kick"] < pitch["snare"] < pitch["tom"] < pitch["cymbal"]
+
+
+def test_silent_loop_that_unmutes_iphones_is_served(tmp_path: Path) -> None:
+    response = TestClient(create_app(jobs_root=tmp_path)).get("/static/silence.wav")
+    assert response.headers["content-type"].startswith("audio/")
+    samples, _ = sf.read(io.BytesIO(response.content))
+    assert len(samples) and not samples.any()
