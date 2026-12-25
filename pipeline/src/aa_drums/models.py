@@ -146,6 +146,7 @@ class DrumHit(BaseModel):
     piece: DrumPiece
     velocity: float = Field(default=0.8, ge=0.0, le=1.0)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    flam: bool = False  # preceded by a grace note on the same drum
 
 
 class MeasureSync(BaseModel):
@@ -195,6 +196,7 @@ class QuantizedHit(BaseModel):
     velocity: float = Field(default=0.8, ge=0.0, le=1.0)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     original_time_sec: float = Field(..., ge=0.0)
+    flam: bool = False
 
 
 class QuantizedScore(BaseModel):

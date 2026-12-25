@@ -13,6 +13,7 @@ from aa_drums.evaluate import evaluate_directory
 from aa_drums.meter import check_meter
 from aa_drums.neural import NeuralDrumTranscriber
 from aa_drums.pipeline import PipelineConfig, run_pipeline
+from aa_drums.rhythm import GRIDS, grid_slots
 from aa_drums.source import download_audio_from_url, is_url
 from aa_drums.transcribe import SpectralDrumTranscriber
 
@@ -61,7 +62,7 @@ def transcribe(
         int,
         typer.Option(
             "--subdivision",
-            help="Quantization grid: 8 (eighth notes) or 16 (sixteenth notes).",
+            help="Grid: 8, 16, or 32 (also detects 32nds and triplets).",
         ),
     ] = 16,
     bpm_hint: Annotated[
@@ -93,8 +94,8 @@ def transcribe(
     ] = None,
 ) -> None:
     """Transcribe an audio file or URL (e.g. YouTube) into drum sheet music (PDF + SVG + HTML)."""
-    if subdivision not in (8, 16):
-        console.print("[red]Error:[/red] --subdivision must be 8 or 16.")
+    if subdivision not in GRIDS:
+        console.print("[red]Error:[/red] --subdivision must be 8, 16 or 32.")
         raise typer.Exit(code=2)
 
     if meter:
@@ -126,7 +127,7 @@ def transcribe(
         separation_backend=separation,
         save_stems=not no_stems,
         device=device,
-        subdivisions_per_beat=subdivision // 4,
+        subdivisions_per_beat=grid_slots(subdivision),
         bpm_hint=bpm_hint,
         title=resolved_title,
         engine=engine,

@@ -117,6 +117,8 @@ def validate_musicxml(xml_text: str, score: QuantizedScore) -> list[Issue]:
         number = int(measure.get("number", "0"))
         totals: Counter = Counter()
         for note in measure.findall("note"):
+            if note.find("grace") is not None:
+                continue
             if note.find("rest") is None:
                 notes += 1
             if note.find("chord") is None:

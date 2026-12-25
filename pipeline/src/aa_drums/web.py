@@ -23,6 +23,7 @@ from aa_drums.demo import synthesize_demo_song_mp3
 from aa_drums.meter import check_meter
 from aa_drums.models import TranscriptionArtifacts
 from aa_drums.pipeline import PipelineConfig, run_pipeline
+from aa_drums.rhythm import GRIDS, grid_slots
 from aa_drums.separate import is_htdemucs_available
 from aa_drums.source import download_audio_from_url, validate_media_url
 
@@ -235,8 +236,8 @@ def create_app(
 
     @app.post("/api/transcribe-url")
     async def transcribe_url(req: UrlTranscribeRequest) -> dict[str, Any]:
-        if req.subdivision not in (8, 16):
-            raise HTTPException(status_code=422, detail="Subdivisão deve ser 8 ou 16.")
+        if req.subdivision not in GRIDS:
+            raise HTTPException(status_code=422, detail="Subdivisão deve ser 8, 16 ou 32.")
 
         try:
             clean_url = validate_media_url(req.url)
@@ -264,7 +265,7 @@ def create_app(
                 skip_separation=req.skip_separation,
                 separation_backend="auto",
                 save_stems=not req.skip_separation,
-                subdivisions_per_beat=req.subdivision // 4,
+                subdivisions_per_beat=grid_slots(req.subdivision),
                 bpm_hint=req.bpm_hint or None,
                 title=_clean_title(req.title, _clean_title(downloaded.title, "Partitura")),
                 meter=meter,
@@ -282,8 +283,8 @@ def create_app(
         bpm_hint: float | None = Form(default=None),
         meter: str | None = Form(default=None, max_length=200),
     ) -> dict[str, Any]:
-        if subdivision not in (8, 16):
-            raise HTTPException(status_code=422, detail="Subdivisão deve ser 8 ou 16.")
+        if subdivision not in GRIDS:
+            raise HTTPException(status_code=422, detail="Subdivisão deve ser 8, 16 ou 32.")
 
         original_name = Path(file.filename or "audio.mp3").name
         ext = Path(original_name).suffix.lower()
@@ -304,7 +305,7 @@ def create_app(
             skip_separation=skip_separation,
             separation_backend="auto",
             save_stems=not skip_separation,
-            subdivisions_per_beat=subdivision // 4,
+            subdivisions_per_beat=grid_slots(subdivision),
             bpm_hint=bpm_hint or None,
             title=_clean_title(title, _clean_title(fallback, "Partitura")),
             meter=_clean_meter(meter),

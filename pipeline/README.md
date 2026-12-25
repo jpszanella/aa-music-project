@@ -99,4 +99,30 @@ Os parâmetros do detector automático foram ajustados com esse mesmo material, 
 esses números como otimistas. Em 12 gravações reais do Groove com um único compasso (3/4, 5/4,
 5/8, 6/8), o `auto` achou o tamanho do compasso em 12; 6/8 aparece como 3/4.
 
-Ainda não são representados: tercinas, fusas, apogiaturas (flams) e acentos.
+Ainda não são representados: acentos (e as notas fantasma).
+
+## Fusas, tercinas e flams
+
+```bash
+uv run aa-drums transcribe musica.mp3 --subdivision 32
+```
+
+A grade padrão continua em semicolcheias. Com `--subdivision 32` (na web: "Fusas e tercinas")
+cada meio tempo pode virar fusa ou tercina de semicolcheia, e cada tempo, tercina de colcheia.
+Só caixa e tons recebem fusas: em chimbal, pratos e bumbo, dois toques tão próximos quase sempre
+são o mesmo toque detectado duas vezes.
+
+Tempos com a figura exata, em áudio montado com amostras de bateria:
+
+| Figura | Kit visto no treino | Kit não visto |
+|---|---|---|
+| Semicolcheias | 79/79 | 67/79 |
+| Fusas | 37/38 | 18/38 |
+| Tercinas de colcheia | 35/38 | 23/38 |
+| Sextinas | 31/31 | 26/31 |
+
+Com kit não visto, a grade fina também pode inventar figuras: no teste de compassos mistos, a
+nota de posição caiu de 0,88 para 0,84. Use quando a música realmente tiver essas figuras.
+
+Flams aparecem como apogiatura em qualquer grade, mas o modelo raramente separa os dois toques:
+menos de 1 em cada 10 é encontrado. Revise essas passagens à mão.

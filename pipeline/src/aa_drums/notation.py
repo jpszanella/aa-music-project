@@ -3,12 +3,26 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from aa_drums.models import DRUM_SPECS, DrumPiece, QuantizedHit, QuantizedScore
+from aa_drums.rhythm import FINE, HALF
 
 # Duration in divisions (where divisions == subdivisions_per_beat) -> (MusicXML type, dotted)
 _DURATION_TYPES: dict[int, dict[int, tuple[str, bool]]] = {
+    # Fine grid: straight values only, tuplets are laid out separately.
+    24: {
+        96: ("whole", False),
+        72: ("half", True),
+        48: ("half", False),
+        36: ("quarter", True),
+        24: ("quarter", False),
+        18: ("eighth", True),
+        12: ("eighth", False),
+        9: ("16th", True),
+        6: ("16th", False),
+        3: ("32nd", False),
+    },
     4: {
         16: ("whole", False),
         12: ("half", True),
@@ -44,6 +58,10 @@ class VoiceEvent:
     pieces: tuple[DrumPiece, ...]
     is_rest: bool = False
     is_whole_measure_rest: bool = False
+    triplet: bool = False  # three in the time of two
+    tuplet_start: bool = False
+    tuplet_stop: bool = False
+    flams: tuple[DrumPiece, ...] = ()
 
 
 def staff_step_for_piece(piece: DrumPiece) -> int:
@@ -70,10 +88,11 @@ def split_span(
     result: list[int] = []
     pos = start_slot
     remaining = length
+    smallest = min(table)
     half_bar = slots_per_measure // 2
 
     while remaining > 0:
-        chosen = 1
+        chosen = smallest
         # Full empty measure rest
         if is_rest and pos == 0 and remaining == slots_per_measure and remaining in table:
             chosen = remaining
@@ -134,6 +153,8 @@ def build_voice_events(
         ]
 
     occupied = sorted(hits_by_slot)
+    if divisions == FINE:
+        return _fine_events(hits_by_slot, slots_per_measure)
     events: list[VoiceEvent] = []
     if occupied[0] > 0:
         events += _rests(0, occupied[0], divisions, slots_per_measure)
@@ -141,14 +162,98 @@ def build_voice_events(
     for slot, next_slot in zip(occupied, [*occupied[1:], slots_per_measure], strict=True):
         duration = split_span(slot, next_slot - slot, divisions, slots_per_measure, False)[0]
         note_type, dotted = table[duration]
-        pieces = tuple(
-            sorted((h.piece for h in hits_by_slot[slot]), key=staff_step_for_piece)
-        )
-        events.append(VoiceEvent(slot, duration, note_type, dotted, pieces))
+        events.append(VoiceEvent(slot, duration, note_type, dotted, _chord(hits_by_slot[slot])))
         if slot + duration < next_slot:
             events += _rests(
                 slot + duration, next_slot - slot - duration, divisions, slots_per_measure
             )
+    return events
+
+
+def _chord(hits: list[QuantizedHit]) -> tuple[DrumPiece, ...]:
+    return tuple(sorted((h.piece for h in hits), key=staff_step_for_piece))
+
+
+def tuplet_windows(slots: list[int]) -> list[tuple[int, int, int]]:
+    """`(start, length, step)` of the triplet groups needed to hold `slots` of one voice."""
+    windows: list[tuple[int, int, int]] = []
+    for beat in sorted({s // FINE for s in slots}):
+        inside = [s - beat * FINE for s in slots if s // FINE == beat]
+        if any(s % 3 for s in inside) and all(s % 8 == 0 for s in inside):
+            windows.append((beat * FINE, FINE, 8))
+            continue
+        for half in (0, HALF):
+            if any((s - half) % 3 for s in inside if half <= s < half + HALF):
+                windows.append((beat * FINE + half, HALF, 4))
+    return windows
+
+
+def _fine_events(
+    hits_by_slot: dict[int, list[QuantizedHit]], slots_per_measure: int
+) -> list[VoiceEvent]:
+    table = duration_table(FINE)
+    occupied = sorted(hits_by_slot)
+    windows = tuplet_windows(occupied)
+    events: list[VoiceEvent] = []
+
+    def flams(slot: int) -> tuple[DrumPiece, ...]:
+        return tuple(h.piece for h in hits_by_slot[slot] if h.flam)
+
+    def straight(start: int, end: int) -> None:
+        """Fill `start..end`, which holds no tuplet window."""
+        if start >= end:
+            return
+        inside = [s for s in occupied if start <= s < end]
+        if not inside:
+            events.extend(_rests(start, end - start, FINE, slots_per_measure))
+            return
+        if inside[0] > start:
+            events.extend(_rests(start, inside[0] - start, FINE, slots_per_measure))
+        for slot, following in zip(inside, [*inside[1:], end], strict=True):
+            duration = split_span(slot, following - slot, FINE, slots_per_measure, False)[0]
+            note_type, dotted = table[duration]
+            pieces = _chord(hits_by_slot[slot])
+            events.append(
+                VoiceEvent(slot, duration, note_type, dotted, pieces, flams=flams(slot))
+            )
+            if slot + duration < following:
+                events.extend(
+                    _rests(slot + duration, following - slot - duration, FINE, slots_per_measure)
+                )
+
+    def triplet_group(start: int, length: int, step: int) -> None:
+        end = start + length
+        inside = [s for s in occupied if start <= s < end]
+        marks = sorted({start, *inside})
+        group = []
+        for slot, following in zip(marks, [*marks[1:], end], strict=True):
+            position = slot
+            while position < following:  # one written value per 1 or 2 triplet steps
+                units = min(2, (following - position) // step) or 1
+                if units == 2 and (position - start) % step:
+                    units = 1
+                duration = units * step
+                note_type = {4: "16th", 8: "eighth", 16: "quarter"}[duration]
+                is_note = position == slot and slot in hits_by_slot
+                pieces = _chord(hits_by_slot[slot]) if is_note else ()
+                group.append(
+                    VoiceEvent(
+                        position, duration, note_type, False, pieces,
+                        is_rest=not is_note, triplet=True,
+                        flams=flams(slot) if is_note else (),
+                    )
+                )
+                position += duration
+        group[0] = replace(group[0], tuplet_start=True)
+        group[-1] = replace(group[-1], tuplet_stop=True)
+        events.extend(group)
+
+    cursor = 0
+    for start, length, step in windows:
+        straight(cursor, start)
+        triplet_group(start, length, step)
+        cursor = start + length
+    straight(cursor, slots_per_measure)
     return events
 
 
