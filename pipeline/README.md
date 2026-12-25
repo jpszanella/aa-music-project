@@ -137,4 +137,8 @@ Cada compasso também é desenhado como figura: o tempo dá uma volta no círcul
 vira um polígono, com os intervalos entre os toques (`3 + 3 + 2`). `E(3,8)` marca os ritmos
 euclidianos, em que 3 toques se espalham da forma mais uniforme possível em 8 posições. A ideia vem
 de Godfried Toussaint (*The Geometry of Musical Rhythm*) e do Groove Pizza, da NYU.
+O metrônomo clica em cada nota transcrita, com a altura indicando o instrumento: bumbo 800 Hz,
+caixa 1100 Hz, tons 1400 Hz e pratos 2000 Hz. No player ele toca junto com a música ou sozinho, o
+que ajuda a conferir a partitura de ouvido.
+
 As fontes Jost e STIX Two acompanham o app sob a licença OFL.

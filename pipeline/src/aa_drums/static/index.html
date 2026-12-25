@@ -49,8 +49,18 @@
           <button class="play-btn" type="button" id="toyPlay" aria-label="Tocar a figura"></button>
           <ul class="voices" id="toyVoices"></ul>
         </div>
+        <div class="toy-sound">
+          <div class="segmented" id="toySound" role="group" aria-label="Som da figura">
+            <button type="button" data-voice="click" aria-pressed="true">Metrônomo</button>
+            <button type="button" data-voice="drum" aria-pressed="false">Bateria</button>
+          </div>
+          <label class="tempo"><span id="toyBpm">100 BPM</span>
+            <input type="range" id="toyTempo" min="40" max="220" step="1" value="100" aria-label="Andamento em BPM" />
+          </label>
+        </div>
         <div class="chips" id="toyPresets" role="group" aria-label="Ritmos de exemplo"></div>
         <p class="hint">Um compasso dá uma volta no círculo. Toque nos anéis para pôr ou tirar batidas.</p>
+        <p class="hint">No metrônomo, o bumbo é o clique normal. A caixa soa um pouco mais aguda, depois vêm os tons e os pratos.</p>
       </div>
     </section>
 
@@ -237,6 +247,11 @@
             <button type="button" data-stem="drums_audio">Só bateria</button>
             <button type="button" data-stem="drumless_audio">Sem bateria</button>
           </div>
+          <label class="speed" id="metronomeField">Metrônomo
+            <select id="metronomeSelect">
+              <option value="off">Desligado</option><option value="with">Com a música</option><option value="alone">Sozinho</option>
+            </select>
+          </label>
           <label class="speed"><span>Velocidade</span>
             <select id="speedSelect" aria-label="Velocidade">
               <option value="0.5">50%</option><option value="0.75">75%</option><option value="0.9">90%</option><option value="1" selected>100%</option>
@@ -250,6 +265,7 @@
     </section>
   </main>
 
+  <script src="/static/sound.js"></script>
   <script src="/static/dial.js"></script>
   <script src="/static/app.js"></script>
 </body>

@@ -111,6 +111,9 @@ main { max-width: 1240px; margin: 0 auto; padding: 44px 24px 64px; }
 .play-figure svg { cursor: pointer; touch-action: manipulation; }
 .figure-bar { display: flex; align-items: center; gap: 14px; margin-top: 18px; }
 .play-figure .hint { margin-top: 12px; }
+.toy-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 16px; }
+.tempo { display: flex; align-items: center; gap: 10px; flex: 1 1 200px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tempo input { flex: 1; min-width: 60px; height: 44px; accent-color: var(--cymbal); cursor: pointer; }
 .play-btn {
   width: 48px; height: 48px; border: 0; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
   background: var(--cymbal); color: var(--on-brass);
@@ -271,6 +274,10 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .player-row { gap: 10px; }
   .segmented button { padding: 5px 8px; font-size: 15px; }
   .speed span { display: none; }
+  .player-row + .player-row { gap: 6px; }
+  .speed { font-size: 15px; gap: 6px; }
+  .speed select { padding: 5px 4px; }
+  #metronomeSelect { width: 118px; }
 }
 @media (max-width: 700px) { .swipe { display: inline; } }
 @media (hover: none) { .keys { display: none; } }
