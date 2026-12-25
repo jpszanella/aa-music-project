@@ -199,8 +199,33 @@ def test_stages_are_published_only_while_the_request_runs(tmp_path: Path, monkey
 def test_page_ids_used_by_the_script_exist(tmp_path: Path) -> None:
     import re
 
-    page = TestClient(create_app(jobs_root=tmp_path)).get("/").text
+    client = TestClient(create_app(jobs_root=tmp_path))
+    page = client.get("/").text
+    scripts = [client.get(src) for src in re.findall(r'<script src="([^"]+)"', page)]
+    assert scripts and all(res.status_code == 200 for res in scripts)
+    code = "".join(res.text for res in scripts)
     ids = re.findall(r'\bid="([\w-]+)"', page)
 
     assert len(ids) == len(set(ids))
-    assert set(re.findall(r'\$\("([\w-]+)"\)', page)) <= set(ids)
+    assert set(re.findall(r'\$\("([\w-]+)"\)', code)) <= set(ids)
+
+
+def test_every_note_is_a_vertex_of_its_measure(tmp_path: Path) -> None:
+    job = TestClient(create_app(jobs_root=tmp_path)).post("/api/demo").json()
+
+    assert [bar["measure"] for bar in job["rhythm"]] == [
+        m["number"] for m in job["sync_map"]["measures"]
+    ]
+    slots = [(bar["slots"], s) for bar in job["rhythm"] for v in bar["hits"].values() for s in v]
+    assert len(slots) == job["report"]["quantized_hit_count"]
+    assert all(0 <= slot < total for total, slot in slots)
+
+
+def test_scripts_run_only_from_files_except_on_the_printable_sheet(tmp_path: Path) -> None:
+    client = TestClient(create_app(jobs_root=tmp_path))
+    job = client.post("/api/demo").json()
+
+    page = client.get("/").headers["content-security-policy"]
+    sheet = client.get(job["urls"]["html"]).headers["content-security-policy"]
+    assert "script-src 'self';" in page
+    assert "script-src 'self' 'unsafe-inline';" in sheet

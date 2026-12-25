@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -54,7 +55,7 @@ _SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; script-src 'self'; "
         "style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; "
         "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     ),
@@ -91,6 +92,9 @@ def _job_response_payload(
     report = json.loads(report_path.read_text(encoding="utf-8"))
     sync_map = json.loads(sync_map_path.read_text(encoding="utf-8"))
 
+    rhythm_path = job_dir / "rhythm.json"  # absent in jobs made by older versions
+    rhythm = json.loads(rhythm_path.read_text(encoding="utf-8")) if rhythm_path.exists() else []
+
     has_drums = (job_dir / "drums.wav").exists()
     has_drumless = (job_dir / "drumless.wav").exists()
     has_original = any(job_dir.glob("input.*"))
@@ -117,6 +121,7 @@ def _job_response_payload(
         ),
         "report": report,
         "sync_map": sync_map,
+        "rhythm": rhythm,
         "urls": urls,
     }
 
@@ -212,6 +217,11 @@ def create_app(
         else:
             response = await call_next(request)
         response.headers.update(_SECURITY_HEADERS)
+        if request.url.path.endswith("/files/html"):  # the printable sheet has an inline button
+            policy = _SECURITY_HEADERS["Content-Security-Policy"]
+            response.headers["Content-Security-Policy"] = policy.replace(
+                "script-src 'self'", "script-src 'self' 'unsafe-inline'"
+            )
         return response
 
     def new_job() -> tuple[str, Path]:
@@ -238,6 +248,8 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="Não foi possível processar o áudio."
             ) from exc
+
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> HTMLResponse:
