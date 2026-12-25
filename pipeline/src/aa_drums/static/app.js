@@ -66,12 +66,12 @@ const toy = {
     "Valsa 3/4": { meter: "3/4", slots: 12, voices: { cymbal: [0, 2, 4, 6, 8, 10], snare: [4, 8], kick: [0] } },
   },
   dial: new Dial($("toyDial")),
-  context: null,
+  voice: "click", // or "drum"
 
   load(name) {
     const preset = this.presets[name];
     this.bar = { ...preset, voices: structuredClone(preset.voices) };
-    this.seconds = (preset.slots / 4) * 0.6; // 100 BPM
+    this.setTempo(Number($("toyTempo").value));
     for (const chip of $("toyPresets").children) chip.setAttribute("aria-pressed", chip.textContent === name);
     this.restart();
     this.refresh();
@@ -83,53 +83,28 @@ const toy = {
   },
 
   restart() {
-    if (this.context) this.began = this.context.currentTime + 0.08;
+    if (sound.context) this.began = sound.context.currentTime + 0.08;
     this.next = 0;
   },
 
-  sound(voice, when) {
-    const ctx = this.context;
-    const out = ctx.createGain();
-    out.connect(ctx.destination);
-    const fade = (level, length) => {
-      out.gain.setValueAtTime(level, when);
-      out.gain.exponentialRampToValueAtTime(0.001, when + length);
-      return when + length;
-    };
-    if (voice === "kick" || voice === "tom") {
-      const tone = ctx.createOscillator();
-      const [high, low] = voice === "kick" ? [150, 45] : [220, 110];
-      tone.frequency.setValueAtTime(high, when);
-      tone.frequency.exponentialRampToValueAtTime(low, when + 0.12);
-      tone.connect(out);
-      tone.start(when);
-      tone.stop(fade(0.8, 0.28));
-      return;
-    }
-    if (!this.noise) {
-      this.noise = ctx.createBuffer(1, ctx.sampleRate / 4, ctx.sampleRate);
-      const data = this.noise.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    }
-    const hiss = ctx.createBufferSource();
-    const filter = ctx.createBiquadFilter();
-    hiss.buffer = this.noise;
-    filter.type = "highpass";
-    filter.frequency.value = voice === "snare" ? 1400 : 7500;
-    hiss.connect(filter).connect(out);
-    hiss.start(when);
-    hiss.stop(voice === "snare" ? fade(0.4, 0.17) : fade(0.16, 0.06));
+  setTempo(bpm) {
+    const before = this.seconds;
+    this.seconds = (this.bar.slots / 4) * (60 / bpm);
+    $("toyBpm").textContent = `${bpm} BPM`;
+    if (!this.playing) return;
+    const now = sound.context.currentTime; // keep the hand where it is
+    this.began = now - ((now - this.began) * this.seconds) / before;
   },
 
   /** Queue the strokes of the next tenth of a second, then draw. */
   tick() {
     if (!this.playing) return;
-    const now = this.context.currentTime;
+    const now = sound.context.currentTime;
     const step = this.seconds / this.bar.slots;
     while (this.began + this.next * step < now + 0.1) {
       const slot = this.next % this.bar.slots;
       const when = Math.max(now, this.began + this.next * step);
-      for (const [voice, slots] of Object.entries(this.bar.voices)) if (slots.includes(slot)) this.sound(voice, when);
+      for (const [voice, slots] of Object.entries(this.bar.voices)) if (slots.includes(slot)) sound[this.voice](voice, when);
       this.next++;
     }
     this.dial.move((Math.max(0, now - this.began) / this.seconds) % 1, this.seconds);
@@ -137,8 +112,7 @@ const toy = {
   },
 
   start() {
-    this.context ||= new AudioContext();
-    this.context.resume();
+    sound.wake();
     this.playing = true;
     this.restart();
     this.showButton();
@@ -148,7 +122,7 @@ const toy = {
   stop() {
     if (!this.playing) return;
     this.playing = false;
-    this.context.suspend();
+    sound.context.suspend();
     this.dial.rest();
     this.showButton();
   },
@@ -160,9 +134,7 @@ const toy = {
 
   /** Add or remove the stroke closest to a tap. */
   tap(event) {
-    const box = $("toyDial").getBoundingClientRect();
-    const x = ((event.clientX - box.left) / box.width - 0.5) * 252;
-    const y = ((event.clientY - box.top) / box.height - 0.5) * 252;
+    const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform($("toyDial").getScreenCTM().inverse());
     const radius = Math.hypot(x, y);
     const rings = VOICES.filter(({ id }) => id !== "tom");
     const ring = rings.reduce((a, b) => (Math.abs(b.radius - radius) < Math.abs(a.radius - radius) ? b : a));
@@ -189,6 +161,13 @@ $("toyPresets").append(
   })
 );
 $("toyPlay").addEventListener("click", () => (toy.playing ? toy.stop() : toy.start()));
+$("toyTempo").addEventListener("input", (e) => toy.setTempo(Number(e.target.value)));
+$("toySound").addEventListener("click", (e) => {
+  const { voice } = e.target.dataset;
+  if (!voice) return;
+  toy.voice = voice;
+  for (const button of $("toySound").children) button.setAttribute("aria-pressed", button === e.target);
+});
 $("toyDial").addEventListener("click", (e) => toy.tap(e));
 document.addEventListener("visibilitychange", () => { if (document.hidden) toy.stop(); });
 
@@ -542,6 +521,7 @@ async function openJob(data) {
   for (const [id, key] of Object.entries(links)) $(id).href = job.urls[key];
 
   drawSongMap();
+  metronome.load();
   drawReview(report.validation || []);
   $("fixBlock").hidden = !source; // an example or a reloaded page has no audio to send again
   $("restartBlock").hidden = Boolean(source);
@@ -726,7 +706,55 @@ function playStem(stem) {
   }, { once: true });
 }
 
+/** Clicks on every transcribed note, so the sheet can be checked by ear. */
+const metronome = {
+  mode: "off", // "with" the song, or "alone"
+  notes: [],
+  until: 0,
+
+  load() {
+    const bars = new Map((job.rhythm || []).map((bar) => [bar.measure, bar]));
+    this.notes = job.sync_map.measures.flatMap(({ number, start_sec: start, end_sec: end }) => {
+      const { slots, hits } = bars.get(number) || { slots: 1, hits: {} };
+      return Object.entries(byVoice(hits)).flatMap(([voice, at]) =>
+        at.map((slot) => ({ voice, time: start + ((end - start) * slot) / slots })));
+    });
+    $("metronomeField").hidden = !this.notes.length; // sheets made by older versions
+    this.set(this.notes.length ? this.mode : "off");
+  },
+
+  set(mode) {
+    this.mode = mode;
+    $("metronomeSelect").value = mode;
+    audio.muted = mode === "alone";
+  },
+
+  wake() {
+    if (this.mode !== "off") sound.wake();
+  },
+
+  /** Queue the notes of the next moment, on the clock of the song. */
+  tick() {
+    if (this.mode === "off" || audio.paused || audio.seeking || !sound.context) return;
+    const now = audio.currentTime;
+    const ahead = now + 0.12 * audio.playbackRate;
+    for (const { voice, time } of this.notes) {
+      if (time < this.until || time < now - 0.03 || time >= ahead) continue;
+      sound.click(voice, sound.context.currentTime + Math.max(0, time - now) / audio.playbackRate);
+    }
+    this.until = ahead;
+  },
+};
+setInterval(() => metronome.tick(), 25); // a timer, because the song goes on in a hidden tab
+// A little back: a jump lands just after the first note of the measure.
+for (const type of ["seeked", "play"]) audio.addEventListener(type, () => { metronome.until = audio.currentTime - 0.02; });
+$("metronomeSelect").addEventListener("change", (e) => {
+  metronome.set(e.target.value);
+  metronome.wake();
+});
+
 function toggle() {
+  metronome.wake();
   if (audio.paused) {
     setFollowing(true);
     audio.play().catch(() => {});
@@ -764,6 +792,7 @@ sheet.addEventListener("click", (e) => {
   const target = e.target.closest(".measure-group");
   if (!target) return;
   goTo(Number(target.dataset.measure), false);
+  metronome.wake();
   audio.play().catch(() => {});
 });
 // Scrolling by hand means "let me look around": stop dragging the page back.

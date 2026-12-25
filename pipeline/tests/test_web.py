@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 import numpy as np
@@ -229,3 +230,10 @@ def test_scripts_run_only_from_files_except_on_the_printable_sheet(tmp_path: Pat
     sheet = client.get(job["urls"]["html"]).headers["content-security-policy"]
     assert "script-src 'self';" in page
     assert "script-src 'self' 'unsafe-inline';" in sheet
+
+
+def test_metronome_pitch_rises_from_the_kick() -> None:
+    script = TestClient(create_app()).get("/static/sound.js").text
+    clicks = re.search(r"clicks: \{(.*?)\}", script).group(1)
+    pitch = {name: int(hz) for name, hz in re.findall(r"(\w+): (\d+)", clicks)}
+    assert pitch["kick"] < pitch["snare"] < pitch["tom"] < pitch["cymbal"]
