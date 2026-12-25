@@ -13,6 +13,7 @@ from aa_drums.notation import (
     index_score_hits,
     staff_step_for_piece,
 )
+from aa_drums.rhythm import FINE
 
 # Exact A4 portrait geometry in typographic points (72 pt = 1 inch)
 PAGE_W = 595.28
@@ -45,6 +46,8 @@ def _beam_count(note_type: str) -> int:
         return 1
     if note_type == "16th":
         return 2
+    if note_type == "32nd":
+        return 3
     return 0
 
 
@@ -498,8 +501,8 @@ def _draw_rest(
             (cx - 0.6 * scale, mid_y + 7.2 * scale),
         ]
         painter.polyline(pts, stroke=_INK, stroke_width=1.45 * scale)
-    elif event.note_type in ("eighth", "16th"):
-        flags = 1 if event.note_type == "eighth" else 2
+    elif event.note_type in ("eighth", "16th", "32nd"):
+        flags = _beam_count(event.note_type)
         stem_top_y = mid_y - 4.5 * scale
         stem_bot_y = mid_y + 6.5 * scale
         painter.line(cx + 2.0 * scale, stem_top_y, cx - 1.5 * scale, stem_bot_y, width=1.15 * scale)
@@ -542,6 +545,44 @@ def _draw_beam_segment(
     painter.rect(min(x1, x2), y - thickness / 2.0, abs(x2 - x1), thickness, fill=_INK)
 
 
+def _draw_grace_note(
+    painter: _Painter, cx: float, cy: float, staff_top: float
+) -> None:
+    """Small slashed note just before its main note (flam)."""
+    x = cx - 8.0
+    painter.ellipse(x, cy, rx=2.4, ry=1.7, angle_deg=-18.0, fill=_INK)
+    stem_x, tip = x + 2.2, cy - 13.0
+    painter.line(stem_x, cy, stem_x, tip, width=0.7, color=_INK)
+    painter.line(stem_x, tip, stem_x + 3.2, tip + 4.0, width=0.8, color=_INK)
+    painter.line(stem_x - 3.0, cy - 5.0, stem_x + 3.6, cy - 10.0, width=0.7, color=_INK)
+
+
+def _draw_tuplet_marks(
+    painter: _Painter,
+    events: list[VoiceEvent],
+    voice: int,
+    slot_x,
+    staff_top: float,
+) -> None:
+    """A bracketed "3" over (voice 1) or under (voice 2) each triplet group."""
+    start: VoiceEvent | None = None
+    for ev in events:
+        if ev.tuplet_start:
+            start = ev
+        if ev.tuplet_stop and start is not None:
+            x1, x2 = slot_x(start.slot) - 3.0, slot_x(ev.slot) + 6.0
+            mid = (x1 + x2) / 2.0
+            y = staff_top - 27.0 if voice == 1 else staff_top + STAFF_H + 29.0
+            hook = 3.0 if voice == 1 else -3.0
+            for left, right in ((x1, mid - 4.0), (mid + 4.0, x2)):
+                if right > left:
+                    painter.line(left, y, right, y, width=0.7, color=_INK)
+            painter.line(x1, y, x1, y + hook, width=0.7, color=_INK)
+            painter.line(x2, y, x2, y + hook, width=0.7, color=_INK)
+            painter.text(mid, y + 2.6, "3", size=7.5, bold=True, anchor="middle")
+            start = None
+
+
 def _draw_voice_events(
     painter: _Painter,
     events: list[VoiceEvent],
@@ -573,7 +614,11 @@ def _draw_voice_events(
             if ev.dotted:
                 dot_y = cy - 1.5 if (staff_step_for_piece(p) % 2 == 0) else cy
                 painter.circle(cx + 6.6, dot_y, 1.35, fill=_INK)
+            if p in ev.flams:
+                _draw_grace_note(painter, cx, cy, staff_top)
         note_items.append((ev, cx, ys))
+
+    _draw_tuplet_marks(painter, events, voice, slot_x, staff_top)
 
     # Partition note_items into beat-aligned beam groups. A leftover half beat (7/8, 5/8)
     # is beamed with the beat before it: 7/8 reads as 2+2+3.
@@ -595,7 +640,8 @@ def _draw_voice_events(
             while nxt < len(note_items):
                 n_ev = note_items[nxt][0]
                 same_beat = min(n_ev.slot // divisions, last_beat) == beat_id
-                if _beam_count(n_ev.note_type) >= 1 and same_beat:
+                same_group = n_ev.triplet == ev.triplet and not n_ev.tuplet_start
+                if _beam_count(n_ev.note_type) >= 1 and same_beat and same_group:
                     # Break beam if there was a rest gap between the two notes
                     if n_ev.slot == group[-1][0].slot + group[-1][0].duration:
                         group.append(note_items[nxt])
@@ -657,6 +703,19 @@ def _draw_voice_events(
                             painter, stem_xs[g_idx] - stub, stem_xs[g_idx], sec_y, thickness=2.4
                         )
                 g_idx = run_end + 1
+
+            # Tertiary beam (32nd level)
+            for g_idx, (g_ev, _cx, _ys) in enumerate(group):
+                if _beam_count(g_ev.note_type) < 3:
+                    continue
+                third_y = beam_y + beam_dir * 9.0
+                towards = 1.0 if g_idx + 1 < len(group) else -1.0
+                neighbour = g_idx + int(towards)
+                full = (
+                    0 <= neighbour < len(group) and _beam_count(group[neighbour][0].note_type) >= 3
+                )
+                end = stem_xs[neighbour] if full else stem_xs[g_idx] + towards * 5.0
+                _draw_beam_segment(painter, stem_xs[g_idx], end, third_y, thickness=2.0)
         else:
             # Unbeamed single note (quarter, half, or isolated 8th/16th with flag)
             g_ev, g_cx, g_ys = group[0]
@@ -819,7 +878,13 @@ def _paint_page(
             if n_m == MEASURES_PER_SYSTEM
             else prefix_w + (CONTENT_W - prefix_w) * (n_m / effective_cols)
         )
-        measure_w = (sys_w - prefix_w) / n_m
+        widths = [(sys_w - prefix_w) / n_m] * n_m
+        if divisions == FINE:
+            # Busy bars get more room: 32nds and triplets are unreadable otherwise.
+            weights = [
+                max(12, len({h.slot for h in score.hits if h.measure == m})) for m in measure_nums
+            ]
+            widths = [(sys_w - prefix_w) * w / sum(weights) for w in weights]
 
         # 5 staff lines across the system
         for line_i in range(5):
@@ -839,7 +904,8 @@ def _paint_page(
 
         # Draw each measure in the system
         for m_i, m_num in enumerate(measure_nums):
-            mx = MARGIN_X + prefix_w + m_i * measure_w
+            measure_w = widths[m_i]
+            mx = MARGIN_X + prefix_w + sum(widths[:m_i])
             is_last_measure = m_num == total_measures
             slots_per_measure = score.slots_in(measures[m_num - 1])
 

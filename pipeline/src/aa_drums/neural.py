@@ -14,6 +14,7 @@ from scipy.signal import find_peaks
 from aa_drums.audio import DEFAULT_SAMPLE_RATE, to_mono
 from aa_drums.features import FRAMES_PER_SEC, SAMPLE_RATE, compress, mel_power
 from aa_drums.models import DrumHit, DrumPiece
+from aa_drums.quantize import FLAM_PIECES
 
 MODEL_DIR = Path(__file__).resolve().parent / "weights"
 PIECES = list(DrumPiece)  # first nine model outputs; then beat and downbeat
@@ -62,7 +63,9 @@ class NeuralDrumTranscriber:
         hits = []
         for column, (piece, threshold) in enumerate(zip(PIECES, self.thresholds, strict=True)):
             curve = np.concatenate([[0.0], acts.drums[:, column], [0.0]])
-            peaks, _ = find_peaks(curve, height=threshold, distance=4)
+            # Hands can play flams, 30 ms apart; elsewhere closer peaks are double detections.
+            distance = 3 if piece in FLAM_PIECES else 4
+            peaks, _ = find_peaks(curve, height=threshold, distance=distance)
             for peak in peaks:
                 value = float(curve[peak])
                 # Parabolic fit around the maximum for sub-frame timing.

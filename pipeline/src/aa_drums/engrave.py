@@ -17,9 +17,14 @@ def _append_note_element(
     dotted: bool,
     voice: int,
     is_chord: bool = False,
+    triplet: bool = False,
+    tuplet: str | None = None,
+    grace: bool = False,
 ) -> None:
     spec = DRUM_SPECS[piece]
     note_el = ET.SubElement(parent, "note")
+    if grace:
+        ET.SubElement(note_el, "grace", slash="yes")
     if is_chord:
         ET.SubElement(note_el, "chord")
 
@@ -27,21 +32,33 @@ def _append_note_element(
     ET.SubElement(unpitched, "display-step").text = spec.display_step
     ET.SubElement(unpitched, "display-octave").text = str(spec.display_octave)
 
-    ET.SubElement(note_el, "duration").text = str(duration)
+    if not grace:  # grace notes take no time of their own
+        ET.SubElement(note_el, "duration").text = str(duration)
     ET.SubElement(note_el, "instrument", id=spec.instrument_id)
     ET.SubElement(note_el, "voice").text = str(voice)
     ET.SubElement(note_el, "type").text = note_type
     if dotted:
         ET.SubElement(note_el, "dot")
+    if triplet:
+        _append_triplet_ratio(note_el)
     ET.SubElement(note_el, "stem").text = spec.stem
 
     if spec.notehead != "normal":
         ET.SubElement(note_el, "notehead").text = spec.notehead
 
-    if piece == DrumPiece.HIHAT_OPEN:
+    if piece == DrumPiece.HIHAT_OPEN or tuplet:
         notations = ET.SubElement(note_el, "notations")
-        technical = ET.SubElement(notations, "technical")
-        ET.SubElement(technical, "open")
+        if tuplet:
+            ET.SubElement(notations, "tuplet", type=tuplet)
+        if piece == DrumPiece.HIHAT_OPEN:
+            technical = ET.SubElement(notations, "technical")
+            ET.SubElement(technical, "open")
+
+
+def _append_triplet_ratio(note_el: ET.Element) -> None:
+    ratio = ET.SubElement(note_el, "time-modification")
+    ET.SubElement(ratio, "actual-notes").text = "3"
+    ET.SubElement(ratio, "normal-notes").text = "2"
 
 
 def _append_rest_element(
@@ -51,6 +68,8 @@ def _append_rest_element(
     dotted: bool,
     voice: int,
     is_whole_measure: bool = False,
+    triplet: bool = False,
+    tuplet: str | None = None,
 ) -> None:
     note_el = ET.SubElement(parent, "note")
     if is_whole_measure:
@@ -63,6 +82,10 @@ def _append_rest_element(
         ET.SubElement(note_el, "type").text = note_type
         if dotted:
             ET.SubElement(note_el, "dot")
+        if triplet:
+            _append_triplet_ratio(note_el)
+    if tuplet:
+        ET.SubElement(ET.SubElement(note_el, "notations"), "tuplet", type=tuplet)
 
 
 def _render_voice_measure(
@@ -73,6 +96,7 @@ def _render_voice_measure(
     slots_per_measure: int,
 ) -> None:
     for event in build_voice_events(hits_by_slot, divisions, slots_per_measure):
+        tuplet = "start" if event.tuplet_start else "stop" if event.tuplet_stop else None
         if event.is_rest:
             _append_rest_element(
                 measure_el,
@@ -81,8 +105,14 @@ def _render_voice_measure(
                 dotted=event.dotted,
                 voice=voice,
                 is_whole_measure=event.is_whole_measure_rest,
+                triplet=event.triplet,
+                tuplet=tuplet,
             )
             continue
+        for piece in event.flams:
+            _append_note_element(
+                measure_el, piece, 0, "eighth", False, voice, grace=True
+            )
         for i, piece in enumerate(event.pieces):
             _append_note_element(
                 measure_el,
@@ -92,6 +122,8 @@ def _render_voice_measure(
                 dotted=event.dotted,
                 voice=voice,
                 is_chord=i > 0,
+                triplet=event.triplet,
+                tuplet=tuplet if i == 0 else None,
             )
 
 
@@ -203,6 +235,30 @@ def _midi_bar_signature(sixteenths: int) -> tuple[int, int]:
     return sixteenths, 16
 
 
+FLAM_LEAD_SEC = 0.03
+
+
+def _flam_events(
+    score: QuantizedScore, slot_starts: list[int], ticks_per_slot: int, offset_ticks: int
+) -> list[tuple[int, int, mido.Message]]:
+    """The soft grace stroke of each flam, about 30 ms ahead of its main note."""
+    events = []
+    for hit in score.hits:
+        if not hit.flam:
+            continue
+        m_sync = score.sync_map.measures[hit.measure - 1]
+        quarter = (m_sync.end_sec - m_sync.beats[0]) / (m_sync.numerator * 4 / m_sync.denominator)
+        lead = int(round(FLAM_LEAD_SEC / quarter * ticks_per_slot * score.subdivisions_per_beat))
+        main = (slot_starts[hit.measure - 1] + hit.slot) * ticks_per_slot + offset_ticks
+        start = max(0, main - lead)
+        note = DRUM_SPECS[hit.piece].midi_note
+        velocity = max(1, int(round(hit.velocity * 70)))
+        on = mido.Message("note_on", channel=9, note=note, velocity=velocity)
+        off = mido.Message("note_off", channel=9, note=note, velocity=0)
+        events += [(start, 1, on), (max(start, main - 1), 0, off)]
+    return events
+
+
 def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 480) -> Path:
     """Write a General MIDI Channel 10 drum track with tempo map synced to `SyncMap`."""
     out_path = Path(path)
@@ -303,6 +359,7 @@ def write_midi(score: QuantizedScore, path: Path | str, ticks_per_beat: int = 48
             )
         )
 
+    events += _flam_events(score, slot_starts, ticks_per_slot, offset_ticks)
     events.sort(key=lambda item: (item[0], item[1]))
     prev_tick = 0
     for abs_tick, _, msg in events:
