@@ -14,7 +14,7 @@ build/
 output/
 outputs/
 *.wav
-!pipeline/src/aa_drums/static/silence.wav
+!silence.wav
 *.mp3
 *.flac
 *.mid
