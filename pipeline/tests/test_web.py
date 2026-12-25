@@ -170,3 +170,37 @@ def test_web_transcribe_url_endpoint(tmp_path: Path, monkeypatch) -> None:
     assert client.get(payload["urls"]["pdf"]).content.startswith(b"%PDF-")
     assert 'data-measure="1"' in client.get(payload["urls"]["svg"]).text
     assert client.get(payload["urls"]["original_audio"]).status_code == 200
+
+
+def test_stages_are_published_only_while_the_request_runs(tmp_path: Path, monkeypatch) -> None:
+    import aa_drums.web as web
+
+    client = TestClient(create_app(jobs_root=tmp_path))
+    watcher = TestClient(client.app)
+    key, seen = "abcdef012345", []
+    real = web.run_pipeline
+
+    def spy(*args, on_stage, **kwargs):
+        def record(stage: str) -> None:
+            on_stage(stage)
+            seen.append((stage, watcher.get(f"/api/progress/{key}").json()["stage"]))
+
+        return real(*args, on_stage=record, **kwargs)
+
+    monkeypatch.setattr(web, "run_pipeline", spy)
+    res = client.post("/api/demo", headers={"X-Progress-Id": key})
+
+    assert res.status_code == 200
+    stages = ["separate", "transcribe", "rhythm", "engrave"]
+    assert seen == [(stage, stage) for stage in stages]
+    assert client.get(f"/api/progress/{key}").json() == {"stage": None}
+
+
+def test_page_ids_used_by_the_script_exist(tmp_path: Path) -> None:
+    import re
+
+    page = TestClient(create_app(jobs_root=tmp_path)).get("/").text
+    ids = re.findall(r'\bid="([\w-]+)"', page)
+
+    assert len(ids) == len(set(ids))
+    assert set(re.findall(r'\$\("([\w-]+)"\)', page)) <= set(ids)

@@ -738,8 +738,12 @@ def _draw_voice_events(
 def _draw_page_header_and_legend(painter: _Painter, score: QuantizedScore) -> None:
     """Draw title, tempo/meter metadata, and a compact PAS drum notation key on page 1."""
     painter.text(PAGE_W / 2.0, 40.0, score.title, size=18.0, bold=True, anchor="middle", color=_INK)
+    meters = list(
+        dict.fromkeys(f"{m.numerator}/{m.denominator}" for m in score.sync_map.measures)
+    )
+    meter_label = " e ".join(meters) if len(meters) <= 3 else "compassos variados"
     subtitle = (
-        f"Partitura de Bateria (PAS)   |   {score.sync_map.time_signature}   |   "
+        f"Partitura de Bateria (PAS)   |   {meter_label}   |   "
         f"{int(round(score.sync_map.bpm_avg))} BPM   |   {len(score.sync_map.measures)} compassos"
     )
     painter.text(PAGE_W / 2.0, 58.0, subtitle, size=9.5, anchor="middle", color=_MUTED)

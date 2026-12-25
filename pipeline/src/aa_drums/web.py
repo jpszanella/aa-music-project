@@ -7,7 +7,8 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,7 +37,7 @@ class UrlTranscribeRequest(BaseModel):
     skip_separation: bool = False
     subdivision: int = 16
     bpm_hint: float | None = Field(default=None, ge=0, le=400)
-    meter: str | None = Field(default=None, max_length=200)
+    meter: str | None = Field(default=None, max_length=1000)
 
 
 _ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".aiff", ".aif"}
@@ -181,6 +182,20 @@ def create_app(
     )
 
     slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
+    stages: dict[str, str] = {}  # progress id chosen by the browser -> current stage
+
+    @contextmanager
+    def progress(request: Request) -> Iterator[Callable[[str], None]]:
+        """Publish the stage of this request for as long as it runs."""
+        key = request.headers.get("x-progress-id", "")
+        if not _JOB_ID_RE.match(key):
+            yield lambda stage: None
+            return
+        stages[key] = "queue"
+        try:
+            yield lambda stage: stages.update({key: stage})
+        finally:
+            stages.pop(key, None)
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or LOOPBACK_HOSTS)
 
@@ -206,10 +221,14 @@ def create_app(
         job_dir.mkdir(parents=True)
         return job_id, job_dir
 
-    async def process(job_dir: Path, audio_path: Path, cfg: PipelineConfig) -> Any:
+    async def process(
+        job_dir: Path, audio_path: Path, cfg: PipelineConfig, on_stage: Callable[[str], None]
+    ) -> Any:
         try:
             await run_in_threadpool(check_duration, audio_path)
-            return await run_in_threadpool(run_pipeline, audio_path, job_dir, cfg)
+            return await run_in_threadpool(
+                run_pipeline, audio_path, job_dir, cfg, on_stage=on_stage
+            )
         except ValueError as exc:
             shutil.rmtree(job_dir, ignore_errors=True)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -234,8 +253,12 @@ def create_app(
             "url_download_available": True,
         }
 
+    @app.get("/api/progress/{progress_id}")
+    async def get_progress(progress_id: str) -> dict[str, str | None]:
+        return {"stage": stages.get(progress_id)}
+
     @app.post("/api/transcribe-url")
-    async def transcribe_url(req: UrlTranscribeRequest) -> dict[str, Any]:
+    async def transcribe_url(req: UrlTranscribeRequest, request: Request) -> dict[str, Any]:
         if req.subdivision not in GRIDS:
             raise HTTPException(status_code=422, detail="Subdivisão deve ser 8, 16 ou 32.")
 
@@ -245,43 +268,46 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         meter = _clean_meter(req.meter)
-        async with slots:
-            job_id, job_dir = new_job()
-            try:
-                downloaded = await run_in_threadpool(
-                    download_audio_from_url, clean_url, job_dir, allow_generic=False
-                )
-            except ValueError as exc:
-                shutil.rmtree(job_dir, ignore_errors=True)
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except Exception as exc:
-                shutil.rmtree(job_dir, ignore_errors=True)
-                _log.exception("Download failed")
-                raise HTTPException(
-                    status_code=422, detail="Não foi possível baixar o áudio desta URL."
-                ) from exc
+        with progress(request) as on_stage:
+            async with slots:
+                job_id, job_dir = new_job()
+                try:
+                    on_stage("download")
+                    downloaded = await run_in_threadpool(
+                        download_audio_from_url, clean_url, job_dir, allow_generic=False
+                    )
+                except ValueError as exc:
+                    shutil.rmtree(job_dir, ignore_errors=True)
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                except Exception as exc:
+                    shutil.rmtree(job_dir, ignore_errors=True)
+                    _log.exception("Download failed")
+                    raise HTTPException(
+                        status_code=422, detail="Não foi possível baixar o áudio desta URL."
+                    ) from exc
 
-            cfg = PipelineConfig(
-                skip_separation=req.skip_separation,
-                separation_backend="auto",
-                save_stems=not req.skip_separation,
-                subdivisions_per_beat=grid_slots(req.subdivision),
-                bpm_hint=req.bpm_hint or None,
-                title=_clean_title(req.title, _clean_title(downloaded.title, "Partitura")),
-                meter=meter,
-            )
-            artifacts = await process(job_dir, downloaded.path, cfg)
+                cfg = PipelineConfig(
+                    skip_separation=req.skip_separation,
+                    separation_backend="auto",
+                    save_stems=not req.skip_separation,
+                    subdivisions_per_beat=grid_slots(req.subdivision),
+                    bpm_hint=req.bpm_hint or None,
+                    title=_clean_title(req.title, _clean_title(downloaded.title, "Partitura")),
+                    meter=meter,
+                )
+                artifacts = await process(job_dir, downloaded.path, cfg, on_stage)
 
         return _job_response_payload(job_id, job_dir, artifacts)
 
     @app.post("/api/transcribe")
     async def transcribe_upload(
+        request: Request,
         file: UploadFile = File(...),  # noqa: B008
         title: str | None = Form(default=None),
         skip_separation: bool = Form(default=False),
         subdivision: int = Form(default=16),
         bpm_hint: float | None = Form(default=None),
-        meter: str | None = Form(default=None, max_length=200),
+        meter: str | None = Form(default=None, max_length=1000),
     ) -> dict[str, Any]:
         if subdivision not in GRIDS:
             raise HTTPException(status_code=422, detail="Subdivisão deve ser 8, 16 ou 32.")
@@ -311,20 +337,21 @@ def create_app(
             meter=_clean_meter(meter),
         )
 
-        async with slots:
-            job_id, job_dir = new_job()
-            input_path = job_dir / f"input{ext}"
-            try:
-                await _save_upload(file, input_path, max_upload_bytes)
-            except HTTPException:
-                shutil.rmtree(job_dir, ignore_errors=True)
-                raise
-            artifacts = await process(job_dir, input_path, cfg)
+        with progress(request) as on_stage:
+            async with slots:
+                job_id, job_dir = new_job()
+                input_path = job_dir / f"input{ext}"
+                try:
+                    await _save_upload(file, input_path, max_upload_bytes)
+                except HTTPException:
+                    shutil.rmtree(job_dir, ignore_errors=True)
+                    raise
+                artifacts = await process(job_dir, input_path, cfg, on_stage)
 
         return _job_response_payload(job_id, job_dir, artifacts)
 
     @app.post("/api/demo")
-    async def transcribe_demo() -> dict[str, Any]:
+    async def transcribe_demo(request: Request) -> dict[str, Any]:
         """Generate a built-in full-mix MP3 demo and run the complete transcription pipeline."""
         cfg = PipelineConfig(
             skip_separation=False,
@@ -334,11 +361,12 @@ def create_app(
             bpm_hint=120.0,
             title="Demo Rock Groove (MP3)",
         )
-        async with slots:
-            job_id, job_dir = new_job()
-            input_path = job_dir / "input.mp3"
-            await run_in_threadpool(synthesize_demo_song_mp3, input_path)
-            artifacts = await process(job_dir, input_path, cfg)
+        with progress(request) as on_stage:
+            async with slots:
+                job_id, job_dir = new_job()
+                input_path = job_dir / "input.mp3"
+                await run_in_threadpool(synthesize_demo_song_mp3, input_path)
+                artifacts = await process(job_dir, input_path, cfg, on_stage)
         return _job_response_payload(job_id, job_dir, artifacts)
 
     @app.get("/api/jobs/{job_id}")
