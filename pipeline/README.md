@@ -107,7 +107,7 @@ Ainda não são representados: acentos (e as notas fantasma).
 uv run aa-drums transcribe musica.mp3 --subdivision 32
 ```
 
-A grade padrão continua em semicolcheias. Com `--subdivision 32` (na web: "Fusas e tercinas")
+A grade padrão continua em semicolcheias. Com `--subdivision 32` (na web: Mais opções, "Fusas e tercinas")
 cada meio tempo pode virar fusa ou tercina de semicolcheia, e cada tempo, tercina de colcheia.
 Só caixa e tons recebem fusas: em chimbal, pratos e bumbo, dois toques tão próximos quase sempre
 são o mesmo toque detectado duas vezes.
@@ -126,3 +126,9 @@ nota de posição caiu de 0,88 para 0,84. Use quando a música realmente tiver e
 
 Flams aparecem como apogiatura em qualquer grade, mas o modelo raramente separa os dois toques:
 menos de 1 em cada 10 é encontrado. Revise essas passagens à mão.
+
+## Interface web
+
+`uv run aa-drums serve` abre um fluxo em três passos: escolher a música, responder duas perguntas
+(o que toca no áudio e qual é o compasso) e receber a partitura com o player. Se algo sair errado,
+os botões acima da partitura voltam direto ao ajuste certo e geram de novo sem reenviar o áudio.

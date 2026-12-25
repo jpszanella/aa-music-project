@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -45,6 +46,7 @@ def run_pipeline(
     output_dir: Path | str,
     config: PipelineConfig | None = None,
     transcriber: DrumTranscriber | None = None,
+    on_stage: Callable[[str], None] = lambda stage: None,
 ) -> TranscriptionArtifacts:
     """Run the full drum transcription pipeline on an audio file.
 
@@ -55,6 +57,8 @@ def run_pipeline(
     4. Transcribe drum hits across all supported drumset pieces.
     5. Quantize hits relative to detected beats.
     6. Engrave client-ready PDF, SVG, printable HTML, MusicXML, General MIDI, sync_map, and report.
+
+    `on_stage` is called as each visible stage begins: separate, transcribe, rhythm, engrave.
     """
     cfg = config or PipelineConfig()
     in_path = Path(audio_path)
@@ -71,6 +75,7 @@ def run_pipeline(
     if cfg.skip_separation:
         drums_audio = audio
     else:
+        on_stage("separate")
         stems = separate_drums(
             audio=audio,
             sample_rate=sr,
@@ -98,6 +103,7 @@ def run_pipeline(
         beat_source = drums_audio
     else:
         beat_source = audio
+    on_stage("transcribe")
     active_transcriber = transcriber
     if active_transcriber is None:
         # The model was trained on drums alone. With other instruments bleeding through the
@@ -120,6 +126,7 @@ def run_pipeline(
             curves = NeuralDrumTranscriber().activations(audio, sample_rate=sr).drums
             drum_curves = (curves, FRAMES_PER_SEC)
 
+    on_stage("rhythm")
     sync_map = track_beats(
         audio=beat_source,
         sample_rate=sr,
@@ -139,6 +146,7 @@ def run_pipeline(
     )
     sync_map = score.sync_map  # may include a pickup measure
 
+    on_stage("engrave")
     sync_map_path = out_dir / "sync_map.json"
     sync_map_path.write_text(sync_map.model_dump_json(indent=2), encoding="utf-8")
 
