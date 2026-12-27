@@ -93,3 +93,14 @@ def save_audio(path: Path | str, audio: np.ndarray, sample_rate: int = DEFAULT_S
         arr = arr / peak
     sf.write(str(out_path), arr, sample_rate)
     return out_path
+
+
+def compress_to_mp3(wav: Path) -> Path:
+    """Replace a WAV file by an MP3, block by block to use little memory."""
+    mp3 = wav.with_suffix(".mp3")
+    with sf.SoundFile(wav) as source:
+        with sf.SoundFile(mp3, "w", source.samplerate, source.channels, format="MP3") as target:
+            for block in source.blocks(blocksize=1 << 16, dtype="float32"):
+                target.write(block)
+    wav.unlink()
+    return mp3

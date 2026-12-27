@@ -204,6 +204,16 @@ def serve(
         str | None,
         typer.Option(envvar="AA_DRUMS_INVITE", help="Code that new accounts must type."),
     ] = None,
+    behind_proxy: Annotated[
+        bool,
+        typer.Option(
+            "--behind-proxy",
+            help="Trust X-Real-IP and X-Forwarded-Proto. Only if a proxy with HTTPS sets them.",
+        ),
+    ] = False,
+    max_jobs: Annotated[
+        int, typer.Option("--max-jobs", min=1, help="Songs transcribed at the same time.")
+    ] = 2,
 ) -> None:
     """Start the complete end-user web app (upload MP3/audio -> rendered sheet + PDF + player)."""
     import uvicorn
@@ -217,15 +227,19 @@ def serve(
                 "[yellow]Aviso:[/yellow] quem alcançar este endereço pode usar o app. "
                 "Use --require-login e --invite para restringir."
             )
-        console.print(
-            "[yellow]Aviso:[/yellow] sem HTTPS, senhas trafegam abertas. Na internet, use HTTPS."
-        )
+        if not behind_proxy:
+            console.print(
+                "[yellow]Aviso:[/yellow] sem HTTPS, senhas trafegam abertas. "
+                "Na internet, use HTTPS."
+            )
         allowed_hosts = ["*"]
     web_app = create_app(
         jobs_root=jobs_dir,
         allowed_hosts=allowed_hosts,
         require_login=require_login,
         invite=invite,
+        behind_proxy=behind_proxy,
+        max_jobs=max_jobs,
     )
     url = f"http://{host}:{port}"
     console.print(f"[bold green]aa-drums studio[/bold green] disponível em [cyan]{url}[/cyan]")

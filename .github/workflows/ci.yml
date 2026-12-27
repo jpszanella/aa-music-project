@@ -36,3 +36,14 @@ jobs:
           uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Static analysis
         run: uvx bandit -q -r src -ll --skip B104
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t aa-drums .
+      - name: The container starts with the neural separator
+        run: |
+          docker run -d --name app -e AA_DRUMS_INVITE=ci -p 8000:8000 aa-drums
+          curl --retry 30 --retry-delay 1 --retry-all-errors -sf localhost:8000/api/health | grep '"htdemucs_available":true' \
+            || { docker logs app; exit 1; }

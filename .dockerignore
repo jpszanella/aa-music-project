@@ -1,0 +1,7 @@
+*
+!deploy/start.sh
+!pipeline/pyproject.toml
+!pipeline/uv.lock
+!pipeline/README.md
+!pipeline/src
+**/__pycache__
