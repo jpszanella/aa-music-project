@@ -132,10 +132,13 @@ def run_pipeline(
         raw_hits = active_transcriber.decode(acts)
     else:
         raw_hits = active_transcriber.transcribe(drums_audio, sample_rate=sr)
-        if cfg.meter and cfg.engine == "auto":
-            # Even when the rules give the notes, the model is far better at finding bar 1.
-            curves = NeuralDrumTranscriber().activations(audio, sample_rate=sr).drums
-            drum_curves = (curves, FRAMES_PER_SEC)
+        if transcriber is None:
+            # Even when the rules give the notes, the model is far better at finding the bars.
+            acts = NeuralDrumTranscriber().activations(audio, sample_rate=sr)
+            if cfg.meter:
+                drum_curves = (acts.drums, FRAMES_PER_SEC)
+            else:
+                activations = (acts.beat, acts.downbeat, FRAMES_PER_SEC)
 
     on_stage("rhythm")
     sync_map = track_beats(
