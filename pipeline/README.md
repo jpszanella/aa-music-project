@@ -50,6 +50,8 @@ uv run aa-drums reset-password pessoa@exemplo.com         # quem esqueceu a senh
 - Senhas são guardadas com scrypt e sessões, só como hash. Na internet, publique atrás de HTTPS.
 - Ainda não há envio de e-mail: o endereço não é confirmado, e a senha nova sai pelo comando acima.
 
+Para colocar na internet, veja [deploy/README.md](../deploy/README.md).
+
 As regras do treino estão em `src/aa_drums/trails.py`, em linguagem simples: duas vezes limpo sobe
 5 BPM, "ainda não" desce 10%, e um exercício concluído volta depois de uma semana. O avanço vem do que
 a pessoa marca; o app não ouve o aluno. Os números são ponto de partida, a validar com professores.

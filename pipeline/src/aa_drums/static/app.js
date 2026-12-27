@@ -394,6 +394,27 @@ function drawStages(list, current) {
 }
 const workingDial = new Dial($("workingDial"));
 
+/** Wait for a song whose request was cut, asking for its progress. */
+async function recover(id) {
+  for (let misses = 0; misses < 15; ) {
+    try {
+      const { stage, job_id: jobId, error } = await (await fetch(`/api/progress/${id}`)).json();
+      if (error) return Promise.reject(new Error(error));
+      if (jobId) {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        if (res.ok) return await res.json();
+      }
+      misses = stage ? 0 : misses + 1;
+    } catch (_) {
+      misses++;
+    }
+    await new Promise((done) => setTimeout(done, 2000));
+  }
+  throw new Error(me.user
+    ? "A conexão caiu. Veja em Praticar, Minhas músicas, se a partitura ficou pronta. Se não, tente de novo."
+    : "A conexão caiu antes de a partitura ficar pronta. Tente de novo.");
+}
+
 async function run(path, options, expected, backTo, errorId) {
   const headers = { ...options.headers };
   if (job) headers["X-Replaces-Job"] = job.job_id; // correcting the open sheet
@@ -420,9 +441,9 @@ async function run(path, options, expected, backTo, errorId) {
     let res;
     try {
       res = await fetch(path, { method: "POST", ...options, headers });
-    } catch (_) {
-      throw new Error("O app parou de responder. Veja se ele ainda está aberto no computador e tente de novo.");
-    }
+    } catch (_) { /* recovered below */ }
+    // The phone slept or the hosting cut the connection: the server goes on working.
+    if (!res || res.status >= 502) return await openJob(await recover(id));
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) return askToSignIn(data.detail);
     if (!res.ok) {

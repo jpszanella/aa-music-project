@@ -97,11 +97,11 @@ def test_web_end_to_end_mp3_upload_to_pdf_svg_and_stems(tmp_path: Path) -> None:
 
     drums_res = client.get(urls["drums_audio"])
     assert drums_res.status_code == 200
-    assert drums_res.content.startswith(b"RIFF")
+    assert drums_res.headers["content-type"] == "audio/mpeg"
 
     drumless_res = client.get(urls["drumless_audio"])
     assert drumless_res.status_code == 200
-    assert drumless_res.content.startswith(b"RIFF")
+    assert drumless_res.headers["content-type"] == "audio/mpeg"
 
 
 def test_web_demo_endpoint_and_input_validation(tmp_path: Path) -> None:
@@ -194,7 +194,7 @@ def test_stages_are_published_only_while_the_request_runs(tmp_path: Path, monkey
     assert res.status_code == 200
     stages = ["separate", "transcribe", "rhythm", "engrave"]
     assert seen == [(stage, stage) for stage in stages]
-    assert client.get(f"/api/progress/{key}").json() == {"stage": None}
+    assert client.get(f"/api/progress/{key}").json()["stage"] is None
 
 
 def test_page_ids_used_by_the_script_exist(tmp_path: Path) -> None:

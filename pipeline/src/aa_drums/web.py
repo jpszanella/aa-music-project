@@ -17,10 +17,11 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from aa_drums.accounts import Accounts
 from aa_drums.accounts_api import AccountRoutes
-from aa_drums.audio import check_duration
+from aa_drums.audio import check_duration, compress_to_mp3
 from aa_drums.demo import synthesize_demo_song_mp3
 from aa_drums.meter import check_meter
 from aa_drums.models import TranscriptionArtifacts
@@ -47,7 +48,7 @@ _MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
 _MAX_TITLE_CHARS = 120
 _JOB_TTL_SEC = 24 * 3600
-_MAX_CONCURRENT_JOBS = 2
+_MAX_REMEMBERED_RESULTS = 200
 LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "testserver"]
 
 _SECURITY_HEADERS = {
@@ -74,8 +75,8 @@ _ARTIFACT_FILES: dict[str, tuple[str, str]] = {
     "tab": ("drums.txt", "text/plain; charset=utf-8"),
     "sync_map": ("sync_map.json", "application/json"),
     "report": ("report.json", "application/json"),
-    "drums": ("drums.wav", "audio/wav"),
-    "drumless": ("drumless.wav", "audio/wav"),
+    "drums": ("drums.mp3", "audio/mpeg"),
+    "drumless": ("drumless.mp3", "audio/mpeg"),
 }
 
 
@@ -95,8 +96,8 @@ def _job_response_payload(
     rhythm_path = job_dir / "rhythm.json"  # absent in jobs made by older versions
     rhythm = json.loads(rhythm_path.read_text(encoding="utf-8")) if rhythm_path.exists() else []
 
-    has_drums = (job_dir / "drums.wav").exists()
-    has_drumless = (job_dir / "drumless.wav").exists()
+    has_drums = (job_dir / "drums.mp3").exists()
+    has_drumless = (job_dir / "drumless.mp3").exists()
     has_original = any(job_dir.glob("input.*"))
 
     urls: dict[str, str | None] = {
@@ -173,16 +174,40 @@ async def _save_upload(upload: UploadFile, dest: Path, limit: int) -> None:
         raise HTTPException(status_code=400, detail="O arquivo de áudio está vazio.")
 
 
+class BehindProxy:
+    """Take the visitor's address and scheme from the headers of the hosting's proxy.
+
+    Only for servers that nobody can reach except through that proxy, which must overwrite both
+    headers: otherwise visitors could invent an address and escape the limit of login attempts.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope["headers"])
+            scope = dict(scope)
+            if headers.get(b"x-forwarded-proto") == b"https":
+                scope["scheme"] = "https"
+            if address := headers.get(b"x-real-ip"):
+                scope["client"] = (address.decode("latin-1"), 0)
+        await self.app(scope, receive, send)
+
+
 def create_app(
     jobs_root: Path | str | None = None,
     allowed_hosts: list[str] | None = None,
     max_upload_bytes: int = _MAX_UPLOAD_BYTES,
     require_login: bool = False,
     invite: str | None = None,
+    behind_proxy: bool = False,
+    max_jobs: int = 2,
 ) -> FastAPI:
     """Create the self-contained aa-drums web application.
 
     Visitors can transcribe unless `require_login`; with `invite`, new accounts need that code.
+    At most `max_jobs` songs are transcribed at a time; the others wait.
     """
     root_dir = Path(jobs_root) if jobs_root is not None else Path("output/web_jobs")
     root_dir.mkdir(parents=True, exist_ok=True)
@@ -197,8 +222,17 @@ def create_app(
     app.include_router(people.router)
     Transcriber = Annotated[dict | None, Depends(people.may_transcribe)]  # noqa: N806
 
-    slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
+    slots = asyncio.Semaphore(max_jobs)
     stages: dict[str, str] = {}  # progress id chosen by the browser -> current stage
+    # Same id -> {"job_id"} or {"error"}, for browsers that lost the connection while waiting.
+    results: dict[str, dict[str, str]] = {}
+
+    def remember(request: Request, result: dict[str, str]) -> None:
+        key = request.headers.get("x-progress-id", "")
+        if _JOB_ID_RE.match(key):
+            results[key] = result
+            if len(results) > _MAX_REMEMBERED_RESULTS:
+                results.pop(next(iter(results)))
 
     @contextmanager
     def progress(request: Request) -> Iterator[Callable[[str], None]]:
@@ -210,6 +244,9 @@ def create_app(
         stages[key] = "queue"
         try:
             yield lambda stage: stages.update({key: stage})
+        except HTTPException as exc:
+            remember(request, {"error": str(exc.detail)})
+            raise
         finally:
             stages.pop(key, None)
 
@@ -235,6 +272,9 @@ def create_app(
             )
         return response
 
+    if behind_proxy:
+        app.add_middleware(BehindProxy)
+
     def new_job() -> tuple[str, Path]:
         _remove_expired_jobs(root_dir, _JOB_TTL_SEC, people.accounts.owned_jobs())
         job_id = uuid.uuid4().hex[:12]
@@ -247,9 +287,13 @@ def create_app(
     ) -> Any:
         try:
             await run_in_threadpool(check_duration, audio_path)
-            return await run_in_threadpool(
+            artifacts = await run_in_threadpool(
                 run_pipeline, audio_path, job_dir, cfg, on_stage=on_stage
             )
+            for stem in ("drums", "drumless"):  # WAV is ten times the disk and mobile data
+                if (job_dir / f"{stem}.wav").exists():
+                    await run_in_threadpool(compress_to_mp3, job_dir / f"{stem}.wav")
+            return artifacts
         except ValueError as exc:
             shutil.rmtree(job_dir, ignore_errors=True)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -259,6 +303,14 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="Não foi possível processar o áudio."
             ) from exc
+
+    def finish(
+        request: Request, user: dict | None, job_id: str, job_dir: Path, artifacts: Any
+    ) -> dict[str, Any]:
+        payload = _job_response_payload(job_id, job_dir, artifacts)
+        people.keep(user, request, job_id, payload["title"])
+        remember(request, {"job_id": job_id})
+        return payload
 
     app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
@@ -278,7 +330,7 @@ def create_app(
 
     @app.get("/api/progress/{progress_id}")
     async def get_progress(progress_id: str) -> dict[str, str | None]:
-        return {"stage": stages.get(progress_id)}
+        return {"stage": stages.get(progress_id), **results.get(progress_id, {})}
 
     @app.post("/api/transcribe-url")
     async def transcribe_url(
@@ -308,7 +360,11 @@ def create_app(
                     shutil.rmtree(job_dir, ignore_errors=True)
                     _log.exception("Download failed")
                     raise HTTPException(
-                        status_code=422, detail="Não foi possível baixar o áudio desta URL."
+                        status_code=422,
+                        detail=(
+                            "Não foi possível baixar o áudio deste link. Alguns sites bloqueiam "
+                            "servidores: envie o arquivo de áudio."
+                        ),
                     ) from exc
 
                 cfg = PipelineConfig(
@@ -321,10 +377,7 @@ def create_app(
                     meter=meter,
                 )
                 artifacts = await process(job_dir, downloaded.path, cfg, on_stage)
-
-        payload = _job_response_payload(job_id, job_dir, artifacts)
-        people.keep(user, request, job_id, payload["title"])
-        return payload
+                return finish(request, user, job_id, job_dir, artifacts)
 
     @app.post("/api/transcribe")
     async def transcribe_upload(
@@ -374,10 +427,7 @@ def create_app(
                     shutil.rmtree(job_dir, ignore_errors=True)
                     raise
                 artifacts = await process(job_dir, input_path, cfg, on_stage)
-
-        payload = _job_response_payload(job_id, job_dir, artifacts)
-        people.keep(user, request, job_id, payload["title"])
-        return payload
+                return finish(request, user, job_id, job_dir, artifacts)
 
     @app.post("/api/demo")
     async def transcribe_demo(request: Request, user: Transcriber) -> dict[str, Any]:
@@ -396,9 +446,7 @@ def create_app(
                 input_path = job_dir / "input.mp3"
                 await run_in_threadpool(synthesize_demo_song_mp3, input_path)
                 artifacts = await process(job_dir, input_path, cfg, on_stage)
-        payload = _job_response_payload(job_id, job_dir, artifacts)
-        people.keep(user, request, job_id, payload["title"])
-        return payload
+                return finish(request, user, job_id, job_dir, artifacts)
 
     def open_job(job_id: str, request: Request) -> Path:
         job_dir = _safe_job_dir(root_dir, job_id)
