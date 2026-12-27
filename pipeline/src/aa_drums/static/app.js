@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
-const VIEWS = { choose: 0, settings: 1, working: 1, result: 2 };
+// Views and their place in the three steps; the others are outside of them.
+const VIEWS = { choose: 0, settings: 1, working: 1, result: 2, account: null, profile: null, practice: null, exercise: null };
 const STAGES = {
   queue: "Esperando a vez",
   download: "Baixando o áudio do link",
@@ -24,10 +25,17 @@ let basicSeparation = false;
 
 function show(name, focus = true) {
   if (name !== "choose") toy.stop();
+  if (name !== "exercise") exercise.stop();
+  const place = VIEWS[name];
+  $("steps").hidden = place === null;
+  for (const [id, here] of [["navSheet", place !== null], ["navPractice", name === "practice" || name === "exercise"], ["navAccount", name === "account" || name === "profile"]]) {
+    if (here) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
   for (const view of Object.keys(VIEWS)) $(view + "View").hidden = view !== name;
   [...$("steps").children].forEach((li, i) => {
-    li.classList.toggle("done", i < VIEWS[name]);
-    if (i === VIEWS[name]) li.setAttribute("aria-current", "step");
+    li.classList.toggle("done", i < place);
+    if (i === place) li.setAttribute("aria-current", "step");
     else li.removeAttribute("aria-current");
   });
   if (name !== "result") audio.pause();
@@ -52,12 +60,7 @@ function clock(sec) {
 
 /* ---------- The playable figure on the first page ---------- */
 
-const ICONS = {
-  play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>',
-  pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
-};
-
-const toy = {
+const toy = Object.assign(new Loop("toy"), {
   presets: {
     "Rock 4/4": { meter: "4/4", slots: 16, voices: { cymbal: [0, 2, 4, 6, 8, 10, 12, 14], snare: [4, 12], kick: [0, 8, 10] } },
     Tresillo: { meter: "4/4", slots: 16, voices: { cymbal: [0, 4, 8, 12], snare: [4, 12], kick: [0, 6, 12] } },
@@ -65,73 +68,10 @@ const toy = {
     "5/4": { meter: "5/4", slots: 20, voices: { cymbal: [0, 4, 8, 12, 16], snare: [8, 16], kick: [0, 6, 12] } },
     "Valsa 3/4": { meter: "3/4", slots: 12, voices: { cymbal: [0, 2, 4, 6, 8, 10], snare: [4, 8], kick: [0] } },
   },
-  dial: new Dial($("toyDial")),
-  voice: "click", // or "drum"
 
   load(name) {
-    const preset = this.presets[name];
-    this.bar = { ...preset, voices: structuredClone(preset.voices) };
-    this.setTempo(Number($("toyTempo").value));
     for (const chip of $("toyPresets").children) chip.setAttribute("aria-pressed", chip.textContent === name);
-    this.restart();
-    this.refresh();
-  },
-
-  refresh() {
-    this.dial.draw({ ...this.bar, beats: beatTurns(this.bar.meter) });
-    listVoices($("toyVoices"), this.bar.slots, this.bar.voices);
-  },
-
-  restart() {
-    if (sound.context) this.began = sound.context.currentTime + 0.08;
-    this.next = 0;
-  },
-
-  setTempo(bpm) {
-    const before = this.seconds;
-    this.seconds = (this.bar.slots / 4) * (60 / bpm);
-    $("toyBpm").textContent = `${bpm} BPM`;
-    if (!this.playing) return;
-    const now = sound.context.currentTime; // keep the hand where it is
-    this.began = now - ((now - this.began) * this.seconds) / before;
-  },
-
-  /** Queue the strokes of the next tenth of a second, then draw. */
-  tick() {
-    if (!this.playing) return;
-    const now = sound.context.currentTime;
-    const step = this.seconds / this.bar.slots;
-    while (this.began + this.next * step < now + 0.1) {
-      const slot = this.next % this.bar.slots;
-      const when = Math.max(now, this.began + this.next * step);
-      for (const [voice, slots] of Object.entries(this.bar.voices)) if (slots.includes(slot)) sound[this.voice](voice, when);
-      this.next++;
-    }
-    this.dial.move((Math.max(0, now - this.began) / this.seconds) % 1, this.seconds);
-    requestAnimationFrame(() => this.tick());
-  },
-
-  start() {
-    sound.wake();
-    this.playing = true;
-    setTimeout(() => { $("toyStatus").hidden = !this.playing || sound.context.state === "running"; }, 800);
-    this.restart();
-    this.showButton();
-    this.tick();
-  },
-
-  stop() {
-    if (!this.playing) return;
-    this.playing = false;
-    sound.sleep();
-    $("toyStatus").hidden = true;
-    this.dial.rest();
-    this.showButton();
-  },
-
-  showButton() {
-    $("toyPlay").innerHTML = this.playing ? ICONS.pause : ICONS.play;
-    $("toyPlay").setAttribute("aria-label", this.playing ? "Parar a figura" : "Tocar a figura");
+    this.setBar(this.presets[name]);
   },
 
   /** Add or remove the stroke closest to a tap. */
@@ -150,7 +90,7 @@ const toy = {
     for (const chip of $("toyPresets").children) chip.setAttribute("aria-pressed", "false");
     this.refresh();
   },
-};
+});
 
 $("toyPresets").append(
   ...Object.keys(toy.presets).map((name) => {
@@ -162,16 +102,7 @@ $("toyPresets").append(
     return chip;
   })
 );
-$("toyPlay").addEventListener("click", () => (toy.playing ? toy.stop() : toy.start()));
-$("toyTempo").addEventListener("input", (e) => toy.setTempo(Number(e.target.value)));
-$("toySound").addEventListener("click", (e) => {
-  const { voice } = e.target.dataset;
-  if (!voice) return;
-  toy.voice = voice;
-  for (const button of $("toySound").children) button.setAttribute("aria-pressed", button === e.target);
-});
 $("toyDial").addEventListener("click", (e) => toy.tap(e));
-document.addEventListener("visibilitychange", () => { if (document.hidden) toy.stop(); });
 
 /* ---------- 1. Choose the song ---------- */
 
@@ -221,7 +152,7 @@ $("urlForm").addEventListener("submit", (e) => {
 });
 
 $("demoBtn").addEventListener("click", () => {
-  source = null;
+  source = job = null;
   resetSettings();
   run("/api/demo", {}, ["separate"], "choose", "chooseError");
 });
@@ -464,9 +395,12 @@ function drawStages(list, current) {
 const workingDial = new Dial($("workingDial"));
 
 async function run(path, options, expected, backTo, errorId) {
+  const headers = { ...options.headers };
+  if (job) headers["X-Replaces-Job"] = job.job_id; // correcting the open sheet
   const id = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
   let list = [...expected, "transcribe", "rhythm", "engrave"];
   let current = list[0];
+  headers["X-Progress-Id"] = id;
   const began = Date.now();
   const tick = () => { $("elapsed").textContent = clock((Date.now() - began) / 1000); };
   drawStages(list, current);
@@ -485,11 +419,12 @@ async function run(path, options, expected, backTo, errorId) {
   try {
     let res;
     try {
-      res = await fetch(path, { method: "POST", ...options, headers: { ...options.headers, "X-Progress-Id": id } });
+      res = await fetch(path, { method: "POST", ...options, headers });
     } catch (_) {
       throw new Error("O app parou de responder. Veja se ele ainda está aberto no computador e tente de novo.");
     }
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) return askToSignIn(data.detail);
     if (!res.ok) {
       throw new Error(typeof data.detail === "string" ? data.detail : "Não deu para gerar a partitura. Confira os ajustes e tente de novo.");
     }
@@ -755,7 +690,7 @@ $("metronomeSelect").addEventListener("change", (e) => {
   if (!audio.paused) metronome.wake();
 });
 audio.addEventListener("play", () => metronome.wake());
-audio.addEventListener("pause", () => { if (!toy.playing) sound.sleep(); });
+audio.addEventListener("pause", () => { if (!toy.playing && !exercise.playing) sound.sleep(); });
 
 function toggle() {
   metronome.wake();
@@ -813,23 +748,3 @@ document.addEventListener("keydown", (e) => {
   if (e.key === " ") { e.preventDefault(); toggle(); }
   else if (step) { e.preventDefault(); goTo(activeMeasure + step, true); }
 });
-
-/* ---------- Start ---------- */
-
-(async () => {
-  toy.load("Tresillo");
-  toy.showButton();
-  show("choose", false);
-  resetSettings();
-  try {
-    basicSeparation = !(await (await fetch("/api/health")).json()).htdemucs_available;
-    refreshSettings();
-  } catch (_) { /* only affects a tip */ }
-  const saved = location.hash.slice(1);
-  if (!/^[a-f0-9]{12}$/.test(saved)) return;
-  try {
-    const res = await fetch(`/api/jobs/${saved}`);
-    if (res.ok) await openJob(await res.json());
-    else history.replaceState(null, "", location.pathname); // sheets are kept for 24 h
-  } catch (_) { /* stay on the first step */ }
-})();

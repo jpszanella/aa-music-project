@@ -14,8 +14,13 @@
       <ol class="steps" id="steps" aria-label="Etapas">
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 21.5 20h-19z"/></svg><span class="name">Música</span></li>
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/></svg><span class="name">Ajustes</span></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 7.4-3.8 11.8H5.8L2 9.4z"/></svg><span class="name">Partitura</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 7.4-3.8 11.8H5.8L2 9.4z"/></svg><span class="name">Resultado</span></li>
       </ol>
+      <nav class="nav" aria-label="Principal">
+        <button type="button" id="navSheet">Partitura</button>
+        <button type="button" id="navPractice">Praticar</button>
+        <button type="button" id="navAccount"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.5"/><path d="M3.5 21a8.5 8.5 0 0 1 17 0"/></svg><span id="navAccountName">Entrar</span></button>
+      </nav>
     </div>
   </header>
 
@@ -205,6 +210,12 @@
           </div>
         </div>
       <div class="fix">
+        <div class="block">
+          <h2>Quer tocar esta música?</h2>
+          <p class="hint">O app separa os compassos mais difíceis e monta uma trilha, do lento ao andamento original.</p>
+          <div class="chips"><button class="btn btn-outline" type="button" id="studyBtn">Criar trilha desta música</button></div>
+          <div class="note error" id="studyError" role="alert" hidden></div>
+        </div>
         <div class="block" id="reviewBlock" hidden>
           <h2>Confira estes compassos</h2>
           <p class="hint" id="reviewText"></p>
@@ -264,10 +275,138 @@
       </div>
       </div>
     </section>
+
+    <!-- Account -->
+    <section id="accountView" class="narrow stack" hidden>
+      <div>
+        <h1 class="page-title small" tabindex="-1">Sua conta</h1>
+        <p class="lead" id="accountLead"></p>
+      </div>
+      <div class="segmented" id="accountMode" role="group" aria-label="Já tem conta?">
+        <button type="button" data-mode="new">Criar conta</button>
+        <button type="button" data-mode="login">Já tenho conta</button>
+      </div>
+      <form id="accountForm" class="stack" novalidate>
+        <div id="newFields" class="stack">
+          <div><label class="label" for="nameInput">Como quer ser chamado</label><input class="input" id="nameInput" maxlength="60" autocomplete="given-name" /></div>
+          <div id="inviteField" hidden><label class="label" for="inviteInput">Código de convite</label><input class="input" id="inviteInput" maxlength="100" autocomplete="off" /></div>
+        </div>
+        <div><label class="label" for="emailInput">E-mail</label><input class="input" type="email" id="emailInput" maxlength="254" autocomplete="username" /></div>
+        <div><label class="label" for="passwordInput">Senha</label><input class="input" type="password" id="passwordInput" maxlength="200" aria-describedby="passwordHint" />
+          <p class="hint" id="passwordHint" style="margin-top:6px"></p></div>
+        <div class="note error" id="accountError" role="alert" hidden></div>
+        <button class="btn btn-primary btn-big" type="submit" id="accountSubmit"></button>
+        <p class="hint" id="forgotHint">Esqueceu a senha? Peça uma nova a quem cuida do app.</p>
+      </form>
+    </section>
+
+    <!-- Profile -->
+    <section id="profileView" class="narrow stack" hidden>
+      <div>
+        <h1 class="page-title small" id="profileTitle" tabindex="-1"></h1>
+        <p class="lead">Suas respostas decidem a ordem das trilhas e o andamento de partida.</p>
+      </div>
+      <form id="profileForm">
+        <fieldset>
+          <legend>Nível</legend>
+          <div class="choices">
+            <label class="choice"><input type="radio" name="level" value="beginner" /><span><strong>Começando</strong><span class="hint">Ainda firmando as primeiras batidas.</span></span></label>
+            <label class="choice"><input type="radio" name="level" value="intermediate" /><span><strong>Intermediário</strong><span class="hint">Toco músicas simples do começo ao fim.</span></span></label>
+            <label class="choice"><input type="radio" name="level" value="advanced" /><span><strong>Avançado</strong><span class="hint">Toco compasso quebrado e pedal duplo.</span></span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>O que você quer tocar</legend>
+          <div class="chips checks">
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="prog" />Metal progressivo</label>
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="metal" />Metal</label>
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="rock" />Rock</label>
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="pop" />Pop</label>
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="funk" />Funk e soul</label>
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="jazz" />Jazz</label>
+            <label class="chip"><input class="sr-only" type="checkbox" name="styles" value="brazilian" />Música brasileira</label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Quanto tempo você tem</legend>
+          <div class="section-row">
+            <select class="input" name="minutes" aria-label="Minutos por treino"><option value="10">10 minutos</option><option value="20">20 minutos</option><option value="30">30 minutos</option><option value="45">45 minutos</option><option value="60">1 hora</option></select>
+            <select class="input" name="days" aria-label="Dias por semana"><option value="1">1 dia por semana</option><option value="2">2 dias por semana</option><option value="3">3 dias por semana</option><option value="4">4 dias por semana</option><option value="5">5 dias por semana</option><option value="6">6 dias por semana</option><option value="7">todos os dias</option></select>
+          </div>
+        </fieldset>
+        <div class="note error" id="profileError" role="alert" hidden></div>
+        <button class="btn btn-primary btn-big" type="submit">Salvar e ver meu treino</button>
+      </form>
+      <div id="accountActions">
+        <p class="hint">Conta de <span id="profileEmail"></span></p>
+        <button class="link-btn" type="button" id="signOutBtn">Sair</button>
+        <details class="more" id="deleteBox">
+          <summary>Apagar minha conta</summary>
+          <form id="deleteForm" class="stack">
+            <p class="hint">Apaga perfil, músicas, partituras e histórico de treino. Não dá para desfazer.</p>
+            <div><label class="label" for="deletePassword">Confirme sua senha</label><input class="input" type="password" id="deletePassword" maxlength="200" autocomplete="current-password" /></div>
+            <div class="note error" id="deleteError" role="alert" hidden></div>
+            <button class="btn btn-outline" type="submit">Apagar conta</button>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <!-- Practice -->
+    <section id="practiceView" hidden>
+      <div class="result-head">
+        <h1 class="page-title small" tabindex="-1">Treino de hoje</h1>
+        <div class="week"><div class="week-days" id="weekDays" aria-hidden="true"></div><p class="hint" id="weekText"></p></div>
+      </div>
+      <div class="note error" id="practiceError" role="alert" hidden></div>
+      <ol class="step-list today" id="todayList"></ol>
+      <p class="lead" id="todayEmpty" hidden>Você terminou tudo o que estava aberto. Crie a trilha de uma música para continuar.</p>
+      <div class="split practice-more">
+        <div><h2>Trilhas</h2><div id="trailList"></div></div>
+        <div><h2>Minhas músicas</h2><p class="hint" id="songsEmpty">As partituras que você gerar ficam guardadas aqui.</p><ul class="song-list" id="songList"></ul></div>
+      </div>
+    </section>
+
+    <section id="exerciseView" hidden>
+      <button class="link-btn" type="button" id="exerciseBack">Voltar ao treino</button>
+      <div class="split exercise">
+        <div class="play-figure"><svg id="exerciseDial" role="img" aria-label="O exercício em figura"></svg></div>
+        <div class="stack">
+          <div>
+            <h1 class="page-title small" id="exerciseTitle" tabindex="-1"></h1>
+            <p class="lead" id="exerciseWhy"></p>
+            <p class="equation math" id="exerciseMeter"></p>
+          </div>
+          <div class="figure-bar"><button class="play-btn" type="button" id="exercisePlay"></button><ul class="voices" id="exerciseVoices"></ul></div>
+          <p class="note" id="exerciseStatus" role="status" hidden>O navegador bloqueou o som. Toque no botão de novo ou abra esta página no Safari ou no Chrome.</p>
+          <div class="toy-sound">
+            <div class="segmented" id="exerciseSound" role="group" aria-label="Som do exercício">
+              <button type="button" data-voice="click" aria-pressed="true">Metrônomo</button>
+              <button type="button" data-voice="drum" aria-pressed="false">Bateria</button>
+            </div>
+            <label class="tempo"><span id="exerciseBpm"></span><input type="range" id="exerciseTempo" min="30" max="300" step="1" value="60" aria-label="Andamento em BPM" /></label>
+          </div>
+          <div class="card take">
+            <h2 id="exerciseGoal"></h2>
+            <p class="hint">Toque junto por uns minutos. Como saiu?</p>
+            <div class="chips" id="exerciseMarks">
+              <button class="btn btn-primary" type="button" data-result="clean">Saiu limpo</button>
+              <button class="btn btn-outline" type="button" data-result="almost">Quase</button>
+              <button class="btn btn-outline" type="button" data-result="not_yet">Ainda não</button>
+            </div>
+            <div class="note error" id="exerciseError" role="alert" hidden></div>
+            <div id="exerciseAfter" hidden><p id="exerciseMessage" role="status"></p><button class="link-btn" type="button" id="nextBtn">Próximo exercício</button></div>
+          </div>
+          <button class="link-btn" type="button" id="exerciseSheet">Ver e ouvir na partitura</button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script src="/static/sound.js"></script>
   <script src="/static/dial.js"></script>
+  <script src="/static/loop.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/practice.js"></script>
 </body>
 </html>
