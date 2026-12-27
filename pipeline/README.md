@@ -50,7 +50,26 @@ F1 por instrumento (0 a 1, tolerância de 50 ms) em gravações que o modelo nã
 | E-GMD (45 faixas, kits variados) | 0,60 | 0,78 |
 
 Com acompanhamento sintético somado à bateria, sem HTDemucs, o neural fica em 0,40 a 0,49 e o
-espectral em 0,57 a 0,63. O caminho com HTDemucs ainda não foi medido, nem gravações acústicas.
+espectral em 0,57 a 0,63.
+
+### Músicas reais, do áudio à partitura
+
+23 gravações com banda do [MDB Drums](https://github.com/CarlSouthall/MDBDrums) (CC BY-NC-SA 4.0,
+usado só para medir). "Partitura" é o F1 das notas já na grade; "correções", as notas sobrando ou
+faltando por compasso, de 10,9 em média; "compasso", a mediana do F1 do começo de cada compasso.
+
+| Entrada | Detecção | Partitura | Correções | Compasso |
+|---|---|---|---|---|
+| Mix, HPSS (padrão sem HTDemucs) | 0,54 | 0,47 | 12,5 | 0,75 |
+| Mix, HTDemucs | 0,75 | 0,70 | 7,1 | 0,97 |
+| Bateria do estúdio (separador perfeito) | 0,85 | 0,77 | 5,3 | 0,94 |
+
+12 das 23 músicas estão no MUSDB18, com que o HTDemucs foi treinado. Nas outras 11, 8 delas de
+jazz, a partitura com HTDemucs fica em 0,63. Fora do jazz (15 músicas) fica em 0,80; no jazz, 0,61.
+
+```bash
+uv run python training/evaluate_songs.py "PASTA/MDB Drums" resultado.json --routes mix-hpss studio
+```
 
 ```bash
 uv run python training/fetch_data.py gmd test /tmp/gmd-test --max-hours 0.5
