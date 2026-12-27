@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import webbrowser
 from pathlib import Path
 from typing import Annotated, Literal
@@ -196,6 +197,13 @@ def serve(
         bool,
         typer.Option("--open", help="Open the app automatically in the default browser."),
     ] = False,
+    require_login: Annotated[
+        bool, typer.Option("--require-login", help="Only people with an account can transcribe.")
+    ] = False,
+    invite: Annotated[
+        str | None,
+        typer.Option(envvar="AA_DRUMS_INVITE", help="Code that new accounts must type."),
+    ] = None,
 ) -> None:
     """Start the complete end-user web app (upload MP3/audio -> rendered sheet + PDF + player)."""
     import uvicorn
@@ -204,17 +212,49 @@ def serve(
 
     allowed_hosts = None
     if host not in LOOPBACK_HOSTS:
+        if not (require_login and invite):
+            console.print(
+                "[yellow]Aviso:[/yellow] quem alcançar este endereço pode usar o app. "
+                "Use --require-login e --invite para restringir."
+            )
         console.print(
-            "[yellow]Aviso:[/yellow] o servidor não tem autenticação. "
-            "Exponha-o apenas em redes de confiança."
+            "[yellow]Aviso:[/yellow] sem HTTPS, senhas trafegam abertas. Na internet, use HTTPS."
         )
         allowed_hosts = ["*"]
-    web_app = create_app(jobs_root=jobs_dir, allowed_hosts=allowed_hosts)
+    web_app = create_app(
+        jobs_root=jobs_dir,
+        allowed_hosts=allowed_hosts,
+        require_login=require_login,
+        invite=invite,
+    )
     url = f"http://{host}:{port}"
     console.print(f"[bold green]aa-drums studio[/bold green] disponível em [cyan]{url}[/cyan]")
     if open_browser:
         webbrowser.open(url)
     uvicorn.run(web_app, host=host, port=port, log_level="info")
+
+
+@app.command("reset-password")
+def reset_password(
+    email: Annotated[str, typer.Argument(help="E-mail of the account.")],
+    jobs_dir: Annotated[
+        Path, typer.Option("--jobs-dir", help="Same folder given to `serve`.")
+    ] = Path("output/web_jobs"),
+) -> None:
+    """Set a new random password for someone who forgot theirs, and sign them out everywhere."""
+    from aa_drums.accounts import AccountError, Accounts
+
+    path = jobs_dir / "accounts.db"
+    if not path.is_file():
+        console.print(f"[red]Não há contas em {jobs_dir}[/red]")
+        raise typer.Exit(1)
+    password = secrets.token_urlsafe(12)
+    try:
+        Accounts(path).set_password(email, password)
+    except AccountError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"Nova senha de {email}: {password}", markup=False)
 
 
 if __name__ == "__main__":

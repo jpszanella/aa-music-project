@@ -248,6 +248,57 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .speed select { min-height: 42px; border: 1.5px solid var(--line-strong); border-radius: 4px; background: var(--well); padding: 5px 8px; color: var(--chalk); }
 .follow { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); }
 
+/* Navigation between the sheet and practice */
+.nav { display: flex; gap: 4px; }
+.nav button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; border: 0; background: none; color: var(--dust); font-weight: 500; }
+.nav button:hover { color: var(--chalk); }
+.nav button[aria-current] { color: var(--chalk); box-shadow: inset 0 -2px var(--cymbal); }
+.nav svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.nav span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .steps { margin: 0 auto 0 12px; }
+
+.narrow { max-width: 620px; }
+.checks .chip { cursor: pointer; display: inline-flex; align-items: center; }
+.checks .chip:has(input:checked) { border-color: var(--cymbal); background: var(--cymbal); color: var(--on-brass); }
+.checks .chip:has(input:focus-visible) { outline: 2px solid var(--chalk); outline-offset: 3px; }
+#profileForm .btn-big { margin-top: 34px; }
+#profileForm .note, .take .note, .fix .note { margin-top: 14px; }
+#profileView legend { margin-bottom: 10px; }
+
+/* Practice */
+.week { text-align: right; }
+.week-days { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 4px; }
+.week-days span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line-strong); color: var(--dust); font-size: 14px; font-weight: 600; }
+.week-days .on { background: var(--cymbal); border-color: var(--cymbal); color: var(--on-brass); }
+.step-list { list-style: none; margin: 0; padding: 0; }
+.today { margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 10px; }
+.today .step-row { height: 100%; }
+.step-row { width: 100%; display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 16px; text-align: left; border: 2px solid transparent; border-radius: 6px; background: var(--panel); }
+.step-row:hover { border-color: var(--line-strong); }
+.today li:first-child .step-row { border-color: var(--cymbal); }
+.step-row .mini { width: 56px; height: 56px; }
+.step-row strong, .trail strong { display: block; font-size: 18px; font-weight: 600; line-height: 1.3; }
+.step-row .hint, .trail .hint { display: block; line-height: 1.35; }
+.tempo-now { font-size: 18px; white-space: nowrap; color: var(--cymbal); }
+.practice-more { margin-top: 48px; }
+.practice-more h2 { font-size: 23px; font-weight: 500; margin-bottom: 10px; }
+.trail { border-top: 1px solid var(--line); }
+.trail summary { gap: 14px; padding: 12px 0; font-weight: 400; }
+.trail .step-row { background: none; padding: 8px; }
+.trail .step-list { padding-bottom: 12px; }
+.progress { width: 56px; height: 56px; flex-shrink: 0; }
+.progress polygon { fill: none; stroke: var(--line-strong); stroke-width: 3; stroke-linejoin: round; }
+.progress circle { fill: var(--board); stroke: var(--line-strong); stroke-width: 4; }
+.progress .done { fill: var(--cymbal); stroke: var(--cymbal); }
+.song-list { list-style: none; margin: 0; padding: 0; }
+.song-row { padding: 10px 0; border-top: 1px solid var(--line); }
+.song-row strong { font-weight: 600; overflow-wrap: anywhere; }
+.song-actions { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.exercise { margin-top: 12px; grid-template-columns: minmax(280px, 460px) minmax(0, 1fr); }
+.exercise .equation { font-size: 28px; margin-top: 10px; }
+.take h2 { font-size: 21px; font-weight: 600; }
+#exerciseAfter { margin-top: 16px; font-size: 18px; }
+
 @media (min-width: 961px) { .studio aside { max-height: calc(100vh - 96px); overflow-y: auto; padding: 0 6px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; } }
 @media (max-width: 960px) {
   main { padding: 30px 16px 40px; }
@@ -262,10 +313,16 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .bar-name { margin-top: 0; }
 }
 @media (max-width: 640px) {
-  .topbar-inner { padding: 0 16px; }
+  .topbar-inner { padding: 0 16px; flex-wrap: wrap; gap: 0 8px; min-height: 54px; }
+  .topbar .steps { order: 3; width: 100%; margin: 0; padding-bottom: 8px; justify-content: space-between; }
+  .nav button { padding: 6px 8px; }
+  .nav span { max-width: 5.5em; }
+  .week { text-align: left; } .week-days { justify-content: flex-start; }
+  .step-row { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 10px; padding: 10px 12px; }
+  .step-row .mini { width: 48px; height: 48px; }
+  .take .btn { padding: 9px 14px; }
   .brand span { display: none; }
   .steps { gap: 14px; }
-  .steps li:not([aria-current]) .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dropzone { padding: 22px 18px; gap: 16px; }
   .choices { grid-template-columns: 1fr; }
   .result-actions, .result-actions .btn-primary { flex: 1; }
@@ -285,7 +342,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .trace polygon, .trace .hand { animation: none; } }
 @media print {
   html, body { background: #FFF; }
-  .topbar, #newSongBtn, .result-head, .song-map, .studio aside, .player, .sheet-tip, #chooseView, #settingsView, #workingView { display: none !important; }
+  .topbar, #newSongBtn, .result-head, .song-map, .studio aside, .player, .sheet-tip, #chooseView, #settingsView, #workingView, #accountView, #profileView, #practiceView, #exerciseView { display: none !important; }
   main { max-width: none; padding: 0; }
   .studio { display: block; margin: 0; }
   .sheet-paper { background: #FFF; border-radius: 0; overflow: visible; }

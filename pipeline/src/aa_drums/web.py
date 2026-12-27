@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -10,16 +8,18 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from aa_drums.accounts import Accounts
+from aa_drums.accounts_api import AccountRoutes
 from aa_drums.audio import check_duration
 from aa_drums.demo import synthesize_demo_song_mp3
 from aa_drums.meter import check_meter
@@ -151,10 +151,12 @@ def _clean_meter(meter: str | None) -> str | None:
     return meter or None
 
 
-def _remove_expired_jobs(root: Path, ttl_sec: float) -> None:
+def _remove_expired_jobs(root: Path, ttl_sec: float, keep: set[str]) -> None:
     cutoff = time.time() - ttl_sec
     for job in root.iterdir():
-        if job.is_dir() and _JOB_ID_RE.match(job.name) and job.stat().st_mtime < cutoff:
+        if not job.is_dir() or not _JOB_ID_RE.match(job.name) or job.name in keep:
+            continue
+        if job.stat().st_mtime < cutoff:
             shutil.rmtree(job, ignore_errors=True)
 
 
@@ -175,8 +177,13 @@ def create_app(
     jobs_root: Path | str | None = None,
     allowed_hosts: list[str] | None = None,
     max_upload_bytes: int = _MAX_UPLOAD_BYTES,
+    require_login: bool = False,
+    invite: str | None = None,
 ) -> FastAPI:
-    """Create the self-contained aa-drums web application."""
+    """Create the self-contained aa-drums web application.
+
+    Visitors can transcribe unless `require_login`; with `invite`, new accounts need that code.
+    """
     root_dir = Path(jobs_root) if jobs_root is not None else Path("output/web_jobs")
     root_dir.mkdir(parents=True, exist_ok=True)
 
@@ -185,6 +192,10 @@ def create_app(
         description="Transcreva áudios em partituras de bateria prontas (PAS PDF/SVG + player).",
         version="0.1.0",
     )
+
+    people = AccountRoutes(Accounts(root_dir / "accounts.db"), root_dir, require_login, invite)
+    app.include_router(people.router)
+    Transcriber = Annotated[dict | None, Depends(people.may_transcribe)]  # noqa: N806
 
     slots = asyncio.Semaphore(_MAX_CONCURRENT_JOBS)
     stages: dict[str, str] = {}  # progress id chosen by the browser -> current stage
@@ -225,7 +236,7 @@ def create_app(
         return response
 
     def new_job() -> tuple[str, Path]:
-        _remove_expired_jobs(root_dir, _JOB_TTL_SEC)
+        _remove_expired_jobs(root_dir, _JOB_TTL_SEC, people.accounts.owned_jobs())
         job_id = uuid.uuid4().hex[:12]
         job_dir = root_dir / job_id
         job_dir.mkdir(parents=True)
@@ -270,7 +281,9 @@ def create_app(
         return {"stage": stages.get(progress_id)}
 
     @app.post("/api/transcribe-url")
-    async def transcribe_url(req: UrlTranscribeRequest, request: Request) -> dict[str, Any]:
+    async def transcribe_url(
+        req: UrlTranscribeRequest, request: Request, user: Transcriber
+    ) -> dict[str, Any]:
         if req.subdivision not in GRIDS:
             raise HTTPException(status_code=422, detail="Subdivisão deve ser 8, 16 ou 32.")
 
@@ -309,11 +322,14 @@ def create_app(
                 )
                 artifacts = await process(job_dir, downloaded.path, cfg, on_stage)
 
-        return _job_response_payload(job_id, job_dir, artifacts)
+        payload = _job_response_payload(job_id, job_dir, artifacts)
+        people.keep(user, request, job_id, payload["title"])
+        return payload
 
     @app.post("/api/transcribe")
     async def transcribe_upload(
         request: Request,
+        user: Transcriber,
         file: UploadFile = File(...),  # noqa: B008
         title: str | None = Form(default=None),
         skip_separation: bool = Form(default=False),
@@ -330,8 +346,7 @@ def create_app(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Formato '{ext or 'desconhecido'}' não suportado. "
-                    "Envie MP3, WAV, FLAC ou OGG."
+                    f"Formato '{ext or 'desconhecido'}' não suportado. Envie MP3, WAV, FLAC ou OGG."
                 ),
             )
 
@@ -360,10 +375,12 @@ def create_app(
                     raise
                 artifacts = await process(job_dir, input_path, cfg, on_stage)
 
-        return _job_response_payload(job_id, job_dir, artifacts)
+        payload = _job_response_payload(job_id, job_dir, artifacts)
+        people.keep(user, request, job_id, payload["title"])
+        return payload
 
     @app.post("/api/demo")
-    async def transcribe_demo(request: Request) -> dict[str, Any]:
+    async def transcribe_demo(request: Request, user: Transcriber) -> dict[str, Any]:
         """Generate a built-in full-mix MP3 demo and run the complete transcription pipeline."""
         cfg = PipelineConfig(
             skip_separation=False,
@@ -379,16 +396,33 @@ def create_app(
                 input_path = job_dir / "input.mp3"
                 await run_in_threadpool(synthesize_demo_song_mp3, input_path)
                 artifacts = await process(job_dir, input_path, cfg, on_stage)
-        return _job_response_payload(job_id, job_dir, artifacts)
+        payload = _job_response_payload(job_id, job_dir, artifacts)
+        people.keep(user, request, job_id, payload["title"])
+        return payload
+
+    def open_job(job_id: str, request: Request) -> Path:
+        job_dir = _safe_job_dir(root_dir, job_id)
+        people.may_open(request, job_id)
+        return job_dir
+
+    @app.post("/api/songs/{job_id}")
+    def keep_song(
+        job_id: str, request: Request, user: Annotated[dict, Depends(people.member)]
+    ) -> dict[str, Any]:
+        """Keep a sheet made before signing in."""
+        title = _job_response_payload(job_id, open_job(job_id, request))["title"]
+        people.may_transcribe(request)
+        people.accounts.add_song(user["id"], job_id, title)
+        return {"ok": True}
 
     @app.get("/api/jobs/{job_id}")
-    async def get_job(job_id: str) -> dict[str, Any]:
-        job_dir = _safe_job_dir(root_dir, job_id)
+    def get_job(job_id: str, request: Request) -> dict[str, Any]:
+        job_dir = open_job(job_id, request)
         return _job_response_payload(job_id, job_dir)
 
     @app.get("/api/jobs/{job_id}/audio/original")
-    async def get_original_audio(job_id: str) -> FileResponse:
-        job_dir = _safe_job_dir(root_dir, job_id)
+    def get_original_audio(job_id: str, request: Request) -> FileResponse:
+        job_dir = open_job(job_id, request)
         candidates = sorted(job_dir.glob("input.*"))
         if not candidates:
             raise HTTPException(status_code=404, detail="Áudio original não encontrado.")
@@ -404,12 +438,13 @@ def create_app(
         return FileResponse(path=audio_file, media_type=media_type)
 
     @app.get("/api/jobs/{job_id}/files/{artifact}")
-    async def get_artifact_file(
+    def get_artifact_file(
         job_id: str,
         artifact: str,
+        request: Request,
         download: bool = Query(default=False),
     ) -> FileResponse:
-        job_dir = _safe_job_dir(root_dir, job_id)
+        job_dir = open_job(job_id, request)
         if artifact not in _ARTIFACT_FILES:
             raise HTTPException(status_code=404, detail="Artefato desconhecido.")
 

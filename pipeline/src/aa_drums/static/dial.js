@@ -48,8 +48,7 @@ function beatGroups(meter) {
 }
 
 /** Beat positions as fractions of a turn. */
-function beatTurns(meter) {
-  const groups = beatGroups(meter);
+function beatTurns(meter, groups = beatGroups(meter)) {
   const total = groups.reduce((a, b) => a + b, 0);
   let at = 0;
   return groups.map((size) => { const turn = at / total; at += size; return turn; });

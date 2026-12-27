@@ -55,7 +55,7 @@ def test_oversized_upload_is_refused_and_leaves_nothing(tmp_path: Path) -> None:
     res = _upload(_client(tmp_path, max_upload_bytes=100), _wav())
 
     assert res.status_code == 413
-    assert list((tmp_path / "jobs").iterdir()) == []
+    assert [job for job in (tmp_path / "jobs").iterdir() if job.is_dir()] == []
 
 
 def test_unreadable_audio_hides_details_and_leaves_nothing(tmp_path: Path) -> None:
@@ -63,7 +63,7 @@ def test_unreadable_audio_hides_details_and_leaves_nothing(tmp_path: Path) -> No
 
     assert res.status_code == 422
     assert str(tmp_path) not in res.text
-    assert list((tmp_path / "jobs").iterdir()) == []
+    assert [job for job in (tmp_path / "jobs").iterdir() if job.is_dir()] == []
 
 
 @pytest.mark.parametrize("bpm", ["-1", "100000", "nan"])
